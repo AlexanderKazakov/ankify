@@ -91,13 +91,23 @@ load_dotenv()
 
 running_in_lambda = bool(os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
 
-if running_in_lambda:
-    # Lambda: only /tmp is writable
-    decks_directory = Path("/tmp/ankify")
-else:
-    # Local development
-    decks_directory = Path("~/ankify").expanduser().resolve()
-decks_directory.mkdir(parents=True, exist_ok=True)
+
+def _decks_directory(running_in_lambda: bool) -> Path:
+    """Where the finished .apkg files are written.
+
+    In Lambda only /tmp is writable, and the deck is uploaded to S3 from there.
+    Locally the decks go to ~/Downloads/ankify, next to the snapshot files of the
+    Chrome extension. Everything in that folder is for the app user and can be
+    deleted at any time. The server state stays in ~/ankify. The folder is created
+    by the first deck, not at server start, because macOS asks the app user for
+    permission on the first access to the Downloads folder.
+    """
+    if running_in_lambda:
+        return Path("/tmp/ankify")
+    return Path("~/Downloads/ankify").expanduser().resolve()
+
+
+decks_directory = _decks_directory(running_in_lambda)
 
 
 def _upload_to_s3_if_lambda(local_path: Path) -> str:
@@ -228,7 +238,8 @@ def convert_TSV_to_Anki_deck(
         deck_name: name of the Anki deck (it's not the file name, it's the deck name within Anki)
 
     Returns:
-        URI of the generated .apkg file
+        URI of the generated .apkg file. The local server writes it to
+        ~/Downloads/ankify.
     """
     logger.info(
         "Received TOOL request: convert_TSV_to_Anki_deck: note_type '%s', deck_name '%s'",
@@ -243,7 +254,9 @@ def convert_TSV_to_Anki_deck(
         logger.error(msg)
         raise ValueError(msg)
 
-    with TemporaryDirectory(dir=decks_directory, prefix="media_") as audio_dir:
+    # The audio files are needed only while the deck is packaged. They go to the
+    # system temp directory, so that no temporary folders appear in Downloads.
+    with TemporaryDirectory(prefix="ankify_media_") as audio_dir:
         synthesize_audio(vocab_entries, Path(audio_dir))
         output_file = package_anki_deck(
             vocab_entries, decks_directory, deck_name, note_type
@@ -388,6 +401,7 @@ def package_anki_deck(
     safe_deck_name = re.sub(r"[^a-zA-Z0-9_-]", "", safe_deck_name)
     if not safe_deck_name:
         safe_deck_name = "Ankify"
+    decks_directory.mkdir(parents=True, exist_ok=True)
     output_file = decks_directory / f"{safe_deck_name}-{uuid4()}.apkg"
     logger.info("Packaging Anki deck to %s", output_file)
     try:

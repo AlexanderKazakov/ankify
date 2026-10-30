@@ -12,7 +12,7 @@ the audio and packages everything into an Anki `.apkg` file.
 - **Agent Skill**: `src/ankify/resources/skills/anki-vocabulary-builder/` - a standard `SKILL.md`-format folder. It is exposed by the MCP server as a resource (`skill://anki-vocabulary-builder/SKILL.md`) and can also be copied directly into your agent's skills.
 - **One tool**: `convert_TSV_to_Anki_deck` - converts a TSV vocabulary table into an Anki `.apkg` file with TTS audio.
 - **Multi-language TTS**: Azure, AWS Polly, and free Edge TTS support.
-- **Packed to Anki**: The resulting `.apkg` file is to be opened in Anki.
+- **Packed to Anki**: The resulting `.apkg` file is to be opened in Anki. The local server writes it to `~/Downloads/ankify`.
 
 If the deck name is equal to the name of an existing deck in your Anki, it will be loaded directly into the existing deck. Clarification of possible note types: see [docs/Anki_note_types.md](docs/Anki_note_types.md). On the order of new cards, see [docs/Anki_new_card_order.md](docs/Anki_new_card_order.md).
 
@@ -175,7 +175,8 @@ Import dialog. Click Import there. Anki syncs when you close it.
 
 When Anki is not installed this way, or on another platform, the tool reports that
 it is not available, the AI client gives you the link to the `.apkg` file, and you
-import it by hand.
+import it by hand. The deck files are in `~/Downloads/ankify`. You can delete them
+after the import.
 
 Safety: the import and the sync are single database transactions in Anki's own
 code. An error rolls them back on your Mac and on AnkiWeb. If the background Anki

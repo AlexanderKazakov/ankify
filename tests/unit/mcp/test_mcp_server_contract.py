@@ -9,7 +9,8 @@ from fastmcp.exceptions import ToolError
 
 @pytest.fixture
 def mcp_server(monkeypatch):
-    # Keep tests from creating a local deck directory in the developer's home folder.
+    # Import the server as it runs in Lambda, so that the tests never touch the
+    # developer's own folders.
     monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "pytest")
     return importlib.import_module("ankify.mcp.ankify_mcp_server")
 
@@ -79,6 +80,8 @@ async def test_convert_tool_returns_uploaded_deck_uri(
         nonlocal captured_vocab_count
         captured_vocab_count = len(vocab_entries)
         assert audio_dir.exists()
+        # The temporary audio folder must not be inside the decks directory.
+        assert tmp_path not in audio_dir.parents
 
     def fake_package_anki_deck(
         vocab_entries,
@@ -120,6 +123,34 @@ async def test_convert_tool_returns_uploaded_deck_uri(
     assert captured_vocab_count == 1
     assert captured_deck_name == "Contract Test Deck"
     assert captured_note_type == "basic"
+
+
+def test_decks_go_to_downloads_locally_and_to_tmp_in_lambda(mcp_server):
+    assert mcp_server._decks_directory(running_in_lambda=False) == (
+        Path("~/Downloads/ankify").expanduser().resolve()
+    )
+    assert mcp_server._decks_directory(running_in_lambda=True) == Path("/tmp/ankify")
+
+
+def test_package_anki_deck_creates_the_decks_directory(
+    mcp_server, monkeypatch, tmp_path
+):
+    class FakeAnkiDeckCreator:
+        def __init__(self, output_file: Path, deck_name: str, note_type: str):
+            self.output_file = output_file
+
+        def write_anki_deck(self, vocab_entries) -> None:
+            self.output_file.write_bytes(b"apkg")
+
+    monkeypatch.setattr(mcp_server, "AnkiDeckCreator", FakeAnkiDeckCreator)
+    decks_directory = tmp_path / "Downloads" / "ankify"
+
+    output_file = mcp_server.package_anki_deck([], decks_directory, "My Deck", "basic")
+
+    assert output_file.parent == decks_directory
+    assert output_file.name.startswith("My_Deck-")
+    assert output_file.suffix == ".apkg"
+    assert output_file.read_bytes() == b"apkg"
 
 
 @pytest.mark.asyncio
