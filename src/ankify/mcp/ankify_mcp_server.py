@@ -15,6 +15,7 @@ from fastmcp.server.providers.skills import SkillProvider
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from ankify import google_translate_saved
 from ankify.anki.anki_deck_creator import AnkiDeckCreator
 from ankify.settings import (
     AWSProviderAccess,
@@ -86,7 +87,9 @@ mcp.add_provider(
 
 load_dotenv()
 
-if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+running_in_lambda = bool(os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
+
+if running_in_lambda:
     # Lambda: only /tmp is writable
     decks_directory = Path("/tmp/ankify")
 else:
@@ -245,6 +248,67 @@ def convert_TSV_to_Anki_deck(
         )
 
     return _upload_to_s3_if_lambda(output_file)
+
+
+def register_local_only_tools(server: fastmcp.FastMCP) -> None:
+    """Registers the tools that read files on the app user's computer.
+
+    They are not available on the HTTP server in AWS, which has no access to that disk.
+    """
+
+    @server.tool()
+    def get_new_Google_Translate_saved_phrases() -> str:
+        """
+        Returns the phrases the user saved in Google Translate since the last call.
+
+        The Ankify Chrome extension copies the user's Google Translate "Saved" list
+        to ~/Downloads/ankify/saved-*.json every 15 minutes. This tool reads those
+        files and returns the phrases that were not returned before, as a Markdown
+        table with the columns: Source language, Target language, Source text,
+        Target text. Rows may go in both directions (for example English to Russian
+        and Russian to English). The Google translation in each row is a hint, not
+        the final card text.
+
+        IMPORTANT: Before using the result, read and follow the MCP resource
+        skill://anki-vocabulary-builder/SKILL.md exposed by this same server (ankify),
+        section "Input from Google Translate saved phrases".
+
+        Every returned phrase is marked as returned in the same call. Calling the
+        tool again in the same conversation returns nothing new. Keep the returned
+        table in the conversation instead of calling the tool again.
+
+        Phrases removed from the Google Translate "Saved" list are forgotten, so
+        saving the same phrase again later makes it new again.
+
+        Returns:
+            A short status line followed by the Markdown table of new phrases, or a
+            status line saying that there are no new phrases.
+        """
+        logger.info("Received TOOL request: get_new_Google_Translate_saved_phrases")
+        try:
+            result = google_translate_saved.take_new_phrases()
+        except google_translate_saved.SnapshotError as e:
+            logger.error("%s", e)
+            raise ValueError(str(e))
+
+        files = "file" if result.snapshot_files == 1 else "files"
+        if not result.new_phrases:
+            return (
+                f"No new phrases. {result.total_saved} phrases are saved in Google "
+                f"Translate ({result.snapshot_files} snapshot {files}) and all of them "
+                "were returned earlier."
+            )
+        status = (
+            f"{result.total_saved} phrases are saved in Google Translate "
+            f"({result.snapshot_files} snapshot {files}). {len(result.new_phrases)} "
+            "of them are new and listed below, oldest first."
+        )
+        table = google_translate_saved.format_markdown_table(result.new_phrases)
+        return f"{status}\n\n{table}"
+
+
+if not running_in_lambda:
+    register_local_only_tools(mcp)
 
 
 def synthesize_audio(vocab_entries: list[VocabEntry], audio_dir: Path) -> None:

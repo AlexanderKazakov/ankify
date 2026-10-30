@@ -67,7 +67,9 @@ async def test_public_tool_is_registered(mcp_server):
 
 
 @pytest.mark.asyncio
-async def test_convert_tool_returns_uploaded_deck_uri(mcp_server, monkeypatch, tmp_path):
+async def test_convert_tool_returns_uploaded_deck_uri(
+    mcp_server, monkeypatch, tmp_path
+):
     captured_vocab_count = 0
     captured_deck_name = ""
     captured_note_type = ""
@@ -117,3 +119,99 @@ async def test_convert_tool_returns_uploaded_deck_uri(mcp_server, monkeypatch, t
     assert captured_vocab_count == 1
     assert captured_deck_name == "Contract Test Deck"
     assert captured_note_type == "basic"
+
+
+@pytest.mark.asyncio
+async def test_local_only_tool_is_not_registered_in_lambda(mcp_server):
+    # The fixture sets AWS_LAMBDA_FUNCTION_NAME before the server module is imported.
+    async with Client(mcp_server.mcp) as client:
+        tools = await client.list_tools()
+
+    tool_names = {tool.name for tool in tools}
+
+    assert "get_new_Google_Translate_saved_phrases" not in tool_names
+
+
+@pytest.fixture
+def local_server(mcp_server, monkeypatch, tmp_path):
+    from fastmcp import FastMCP
+
+    from ankify import google_translate_saved
+
+    monkeypatch.setattr(
+        google_translate_saved, "SNAPSHOTS_DIRECTORY", tmp_path / "Downloads" / "ankify"
+    )
+    monkeypatch.setattr(
+        google_translate_saved,
+        "PROCESSED_PHRASES_FILE",
+        tmp_path / "ankify" / "processed_saved_phrases.json",
+    )
+    server = FastMCP(name="Ankify local test")
+    mcp_server.register_local_only_tools(server)
+    return server
+
+
+def _write_snapshot(path: Path, rows: list[list[str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    snapshot = {
+        "schema": 1,
+        "account": "person@example.com",
+        "fetched_at": "2026-10-06T10:00:00.000Z",
+        "row_count": len(rows),
+        "rows": [
+            {
+                "id": f"id-{index}",
+                "source_language": source_language,
+                "target_language": target_language,
+                "source_text": source_text,
+                "target_text": target_text,
+                "saved_at": f"2026-10-0{index + 1}T00:00:00.000Z",
+            }
+            for index, (
+                source_language,
+                target_language,
+                source_text,
+                target_text,
+            ) in enumerate(rows)
+        ],
+    }
+    path.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_saved_phrases_tool_returns_new_rows_once(local_server, tmp_path):
+    from ankify import google_translate_saved
+
+    _write_snapshot(
+        google_translate_saved.SNAPSHOTS_DIRECTORY / "saved-test.json",
+        [["en", "ru", "excess", "избыток"], ["ru", "en", "кошка", "cat"]],
+    )
+
+    async with Client(local_server) as client:
+        tools = await client.list_tools()
+        first = await client.call_tool("get_new_Google_Translate_saved_phrases", {})
+        second = await client.call_tool("get_new_Google_Translate_saved_phrases", {})
+
+    assert "get_new_Google_Translate_saved_phrases" in {tool.name for tool in tools}
+    assert first.data.splitlines() == [
+        "2 phrases are saved in Google Translate (1 snapshot file). 2 of them are new "
+        "and listed below, oldest first.",
+        "",
+        "| Source language | Target language | Source text | Target text |",
+        "|---|---|---|---|",
+        "| English | Russian | excess | избыток |",
+        "| Russian | English | кошка | cat |",
+    ]
+    assert second.data == (
+        "No new phrases. 2 phrases are saved in Google Translate (1 snapshot file) "
+        "and all of them were returned earlier."
+    )
+
+
+@pytest.mark.asyncio
+async def test_saved_phrases_tool_reports_missing_extension(local_server):
+    from fastmcp.exceptions import ToolError
+
+    async with Client(local_server) as client:
+        with pytest.raises(ToolError, match="No snapshot files"):
+            await client.call_tool("get_new_Google_Translate_saved_phrases", {})

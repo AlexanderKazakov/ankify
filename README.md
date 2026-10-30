@@ -124,9 +124,26 @@ Deploy to AWS Lambda for hosted MCP access. See [infra/README.md](infra/README.m
 
 - `skill://anki-vocabulary-builder/SKILL.md` - the packaged Ankify skill, exposed through FastMCP's skill provider. The AI client reads and follows it to build the vocabulary table (it can also be copied and used as a normal `SKILL.md` skill).
 
-**Tool:**
+**Tools:**
 
 - `convert_TSV_to_Anki_deck` - convert a TSV vocabulary table to an `.apkg` file with TTS audio. The AI client should read the skill resource before calling this tool.
+- `get_new_Google_Translate_saved_phrases` - local server only. Returns the phrases you saved in Google Translate since the last call, as a Markdown table. It needs the Chrome extension below.
+
+### Google Translate saved phrases (Chrome extension)
+
+If you save words in Google Translate (the "Saved" list with the star), the
+[chrome-extension](chrome-extension/README.md) copies that list to
+`~/Downloads/ankify/saved-<id>.json` every 15 minutes. The local MCP server reads
+those files through `get_new_Google_Translate_saved_phrases` and returns only the
+phrases it has not returned before. Ask the AI client for cards from your saved
+words, and it calls the tool first.
+
+The server remembers the returned phrases in `~/ankify/processed_saved_phrases.json`.
+Phrases you remove from the Saved list are forgotten, so saving them again makes
+them new again. Delete that file to start over.
+
+This integration is unofficial. Google offers no API for the Saved list, so the
+extension reads the Saved page itself and can stop working when Google changes it.
 
 ## TTS Providers
 

@@ -3,13 +3,17 @@
 
 ## Project Overview
 
-Ankify converts vocabulary tables into Anki decks with text-to-speech audio. It runs as an MCP server (local stdio and HTTP on AWS) that exposes a single tool and the vocabulary-builder skill as a resource. The AI client builds the vocabulary table by following the skill, then calls the tool.
+Ankify converts vocabulary tables into Anki decks with text-to-speech audio. It runs as an MCP server (local stdio and HTTP on AWS) that exposes the deck-building tool and the vocabulary-builder skill as a resource. The AI client builds the vocabulary table by following the skill, then calls the tool. The local server also exposes a tool that returns the phrases the app user saved in Google Translate, fed by a Chrome extension.
 
 **Data flow:** Vocabulary Table (TSV, built by the AI client following the skill) → TTS → Audio Files → Anki Deck (.apkg)
 
+**Google Translate input flow:** Chrome extension reads translate.google.com/saved → `~/Downloads/ankify/saved-<id>.json` → `get_new_Google_Translate_saved_phrases` tool (local server only) → Markdown table for the AI client
+
 ### Components
 
-- **MCP Server** (`src/ankify/mcp/`) - FastMCP server exposing a single tool (`convert_TSV_to_Anki_deck`) and the vocabulary-builder skill as a resource (`SkillProvider`). No prompts, no Jinja templating.
+- **MCP Server** (`src/ankify/mcp/`) - FastMCP server exposing `convert_TSV_to_Anki_deck`, the local-only `get_new_Google_Translate_saved_phrases`, and the vocabulary-builder skill as a resource (`SkillProvider`). No prompts, no Jinja templating.
+- **Google Translate saved phrases** (`src/ankify/google_translate_saved.py`) - reads the snapshot files written by the Chrome extension, merges them, and tracks the phrases already returned in `~/ankify/processed_saved_phrases.json`. Paths are hardcoded on purpose.
+- **Chrome extension** (`chrome-extension/`) - Manifest V3, plain JavaScript, no build step. Tests run with `node --test chrome-extension/tests/saved_page_parser.test.js`.
 - **TTS** (`src/ankify/tts/`) - `TTSManager` orchestrating Azure, AWS Polly, and Edge TTS providers
 - **Anki** (`src/ankify/anki/`) - Deck creation with `genanki`
 - **Settings** (`src/ankify/settings.py`) - Pydantic configuration
