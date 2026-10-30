@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastmcp import Client
+from fastmcp.exceptions import ToolError
 
 
 @pytest.fixture
@@ -130,6 +131,7 @@ async def test_local_only_tool_is_not_registered_in_lambda(mcp_server):
     tool_names = {tool.name for tool in tools}
 
     assert "get_new_Google_Translate_saved_phrases" not in tool_names
+    assert "import_deck_into_Anki_desktop" not in tool_names
 
 
 @pytest.fixture
@@ -210,8 +212,78 @@ async def test_saved_phrases_tool_returns_new_rows_once(local_server, tmp_path):
 
 @pytest.mark.asyncio
 async def test_saved_phrases_tool_reports_missing_extension(local_server):
-    from fastmcp.exceptions import ToolError
 
     async with Client(local_server) as client:
         with pytest.raises(ToolError, match="No snapshot files"):
             await client.call_tool("get_new_Google_Translate_saved_phrases", {})
+
+
+@pytest.mark.asyncio
+async def test_import_tool_imports_the_deck_file_given_as_uri_or_path(
+    local_server, monkeypatch, tmp_path
+):
+    from ankify import anki_desktop
+
+    received: list[Path] = []
+
+    def fake_deliver_deck(deck: Path) -> anki_desktop.DeliveryResult:
+        received.append(deck)
+        return anki_desktop.DeliveryResult(
+            imported=True, synced=True, message="Imported into Anki. Synced to AnkiWeb."
+        )
+
+    monkeypatch.setattr(anki_desktop, "is_available", lambda: True)
+    monkeypatch.setattr(anki_desktop, "deliver_deck", fake_deliver_deck)
+    deck = tmp_path / "deck.apkg"
+    deck.write_bytes(b"deck")
+
+    async with Client(local_server) as client:
+        by_uri = await client.call_tool(
+            "import_deck_into_Anki_desktop", {"deck_file": deck.resolve().as_uri()}
+        )
+        by_path = await client.call_tool(
+            "import_deck_into_Anki_desktop", {"deck_file": str(deck)}
+        )
+
+    assert by_uri.data == "Imported into Anki. Synced to AnkiWeb."
+    assert by_path.data == "Imported into Anki. Synced to AnkiWeb."
+    assert [path.resolve() for path in received] == [deck.resolve(), deck.resolve()]
+
+
+@pytest.mark.asyncio
+async def test_import_tool_rejects_missing_and_wrong_files(
+    local_server, monkeypatch, tmp_path
+):
+    from ankify import anki_desktop
+
+    monkeypatch.setattr(anki_desktop, "is_available", lambda: True)
+    text_file = tmp_path / "notes.txt"
+    text_file.write_text("not a deck", encoding="utf-8")
+
+    async with Client(local_server) as client:
+        with pytest.raises(ToolError, match="not found"):
+            await client.call_tool(
+                "import_deck_into_Anki_desktop",
+                {"deck_file": str(tmp_path / "missing.apkg")},
+            )
+        with pytest.raises(ToolError, match="Not an Anki deck file"):
+            await client.call_tool(
+                "import_deck_into_Anki_desktop", {"deck_file": str(text_file)}
+            )
+
+
+@pytest.mark.asyncio
+async def test_import_tool_explains_when_anki_is_not_available(
+    local_server, monkeypatch, tmp_path
+):
+    from ankify import anki_desktop
+
+    monkeypatch.setattr(anki_desktop, "is_available", lambda: False)
+    deck = tmp_path / "deck.apkg"
+    deck.write_bytes(b"deck")
+
+    async with Client(local_server) as client:
+        with pytest.raises(ToolError, match="not available on this computer"):
+            await client.call_tool(
+                "import_deck_into_Anki_desktop", {"deck_file": str(deck)}
+            )

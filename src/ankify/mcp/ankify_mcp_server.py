@@ -8,6 +8,8 @@ from contextlib import ExitStack
 from importlib import resources
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 from uuid import uuid4
 from pydantic import Field
 from dotenv import load_dotenv
@@ -15,7 +17,7 @@ from fastmcp.server.providers.skills import SkillProvider
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from ankify import google_translate_saved
+from ankify import anki_desktop, google_translate_saved
 from ankify.anki.anki_deck_creator import AnkiDeckCreator
 from ankify.settings import (
     AWSProviderAccess,
@@ -305,6 +307,57 @@ def register_local_only_tools(server: fastmcp.FastMCP) -> None:
         )
         table = google_translate_saved.format_markdown_table(result.new_phrases)
         return f"{status}\n\n{table}"
+
+    @server.tool()
+    def import_deck_into_Anki_desktop(
+        deck_file: str = Field(
+            description=(
+                "The .apkg file returned by convert_TSV_to_Anki_deck, "
+                "as a file URI or a path"
+            )
+        ),
+    ) -> str:
+        """
+        Imports an .apkg deck file into the Anki desktop app and syncs it to AnkiWeb.
+
+        Call this tool right after convert_TSV_to_Anki_deck, with the URI that tool
+        returned. It needs macOS and Anki installed with the Anki launcher.
+
+        When Anki is closed, the deck is imported into the user's collection and
+        synced to AnkiWeb without any action by the user. That takes about ten
+        seconds. When Anki is open, the deck file is handed to Anki, which shows its
+        Import dialog, and the user must click Import there.
+
+        Returns:
+            A status text that says what happened and what the user must do, if
+            anything. Repeat it to the user.
+        """
+        logger.info(
+            "Received TOOL request: import_deck_into_Anki_desktop: %s", deck_file
+        )
+        if not anki_desktop.is_available():
+            raise ValueError(
+                "Automatic import into the Anki desktop app is not available on this "
+                "computer. It needs macOS and Anki installed with the Anki launcher "
+                "(Anki 25.06 or later). Import the deck file by hand."
+            )
+        path = _deck_file_from_argument(deck_file)
+        result = anki_desktop.deliver_deck(path)
+        return result.message
+
+
+def _deck_file_from_argument(deck_file: str) -> Path:
+    """Accepts the file URI returned by convert_TSV_to_Anki_deck or a plain path."""
+    value = deck_file.strip()
+    if value.startswith("file://"):
+        path = Path(url2pathname(urlparse(value).path))
+    else:
+        path = Path(value).expanduser()
+    if path.suffix.lower() != ".apkg":
+        raise ValueError(f"Not an Anki deck file (.apkg): {deck_file}")
+    if not path.is_file():
+        raise ValueError(f"Deck file not found: {path}")
+    return path
 
 
 if not running_in_lambda:

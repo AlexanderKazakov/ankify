@@ -127,6 +127,7 @@ Deploy to AWS Lambda for hosted MCP access. See [infra/README.md](infra/README.m
 **Tools:**
 
 - `convert_TSV_to_Anki_deck` - convert a TSV vocabulary table to an `.apkg` file with TTS audio. The AI client should read the skill resource before calling this tool.
+- `import_deck_into_Anki_desktop` - local server only. Imports the `.apkg` file into the Anki desktop app and syncs it to AnkiWeb, see below.
 - `get_new_Google_Translate_saved_phrases` - local server only. Returns the phrases you saved in Google Translate since the last call, as a Markdown table. It needs the Chrome extension below.
 
 ### Google Translate saved phrases (Chrome extension)
@@ -144,6 +145,43 @@ them new again. Delete that file to start over.
 
 This integration is unofficial. Google offers no API for the Saved list, so the
 extension reads the Saved page itself and can stop working when Google changes it.
+
+### Automatic import into Anki (macOS)
+
+On the local server, the AI client calls `import_deck_into_Anki_desktop` with the
+file from `convert_TSV_to_Anki_deck`. That tool imports the deck into the Anki
+desktop app and syncs it to AnkiWeb, so the cards are on your phone a few seconds
+later. You do not open Anki and you do not click anything. Requirements:
+
+- macOS, and Anki installed with the Anki launcher (Anki 25.06 or later from
+  apps.ankiweb.net). The launcher keeps Anki's own Python environment in
+  `~/Library/Application Support/AnkiProgramFiles`, and ankify uses exactly that
+  environment, so the library version always matches your Anki.
+- Your Anki profile is signed in to AnkiWeb with "Automatically sync on profile
+  open/close" turned on (that is Anki's default). With several profiles, the one
+  you opened last is used.
+
+What happens when Anki is closed: a short script runs with Anki's own interpreter.
+It writes a backup into Anki's backups folder, imports the deck with the same call
+Anki's Import dialog uses, and closes the collection. Then Anki is started as a
+background process without a window or Dock icon. It syncs on profile open, receives
+the normal quit request, syncs again on close and exits. The tool checks the
+collection afterwards and reports "Synced to AnkiWeb" only when every note was
+accepted. The whole step takes about ten seconds. Anki's output goes to
+`~/ankify/anki-background.log`.
+
+What happens when Anki is open: the deck file is handed to Anki, which shows its
+Import dialog. Click Import there. Anki syncs when you close it.
+
+When Anki is not installed this way, or on another platform, the tool reports that
+it is not available, the AI client gives you the link to the `.apkg` file, and you
+import it by hand.
+
+Safety: the import and the sync are single database transactions in Anki's own
+code. An error rolls them back on your Mac and on AnkiWeb. If the background Anki
+does not finish within ninety seconds, for example because AnkiWeb asks a question
+that needs you, it is stopped, which is as safe as an Anki crash, and the tool tells
+you to open Anki once. Your cards are in the collection either way.
 
 ## TTS Providers
 
