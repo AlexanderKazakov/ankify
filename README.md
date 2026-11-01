@@ -7,19 +7,26 @@
 
 # Ankify
 
-Create Anki decks with text-to-speech audio from a vocabulary table.
+Turn the words and texts you meet into Anki cards with speech. You type nothing into Anki, and the new cards are on your phone a few seconds later.
 
-Ankify runs as an MCP server. An MCP-compatible AI client builds the vocabulary
-table by following the packaged skill, then calls a single tool that synthesizes
-the audio and packages everything into an Anki `.apkg` file.
+Ankify is an MCP server for AI clients such as Claude Desktop and Cursor. It comes with a Chrome extension that collects what you want to learn.
+
+## How it works
+
+1. **Collect.** The [Chrome extension](chrome-extension/README.md) copies the phrases you saved in Google Translate. It also keeps any text you add. Paste the text in the extension popup, or select it on a web page and choose "Add to Ankify" in the right-click menu.
+2. **Build the table.** You ask your AI client for cards. It calls `get_new_input_from_Chrome_extension` to get the new phrases and texts. It follows the packaged skill and shows you a vocabulary table with precise translations. You review the table.
+3. **Make the deck.** The AI client calls `convert_TSV_to_Anki_deck`. The tool adds text-to-speech audio and packs everything into an Anki `.apkg` file.
+4. **Import.** The AI client calls `import_deck_into_Anki_desktop`. The tool imports the deck into your Anki desktop app and syncs it to AnkiWeb. You click nothing.
+
+The tools `get_new_input_from_Chrome_extension` and `import_deck_into_Anki_desktop` work on the local server only. The automatic import needs macOS, see [Automatic import into Anki (macOS)](#automatic-import-into-anki-macos). On other systems you open the `.apkg` file in Anki yourself.
 
 ## Features
 
-- **MCP Server**: Use with any MCP-compatible AI client, locally or in the cloud. No need for any API keys for local usage with free Edge TTS.
+- **No API keys needed locally**: the local server uses free Edge TTS. Azure and AWS Polly are optional.
+- **Many languages**: text-to-speech with Edge TTS, Azure and AWS Polly.
+- **Any MCP client**: run the server locally, or deploy it to AWS Lambda.
 - **Agent Skill**: `src/ankify/resources/skills/anki-vocabulary-builder/` - a standard `SKILL.md`-format folder. It is exposed by the MCP server as a resource (`skill://anki-vocabulary-builder/SKILL.md`) and can also be copied directly into your agent's skills.
-- **One tool**: `convert_TSV_to_Anki_deck` - converts a TSV vocabulary table into an Anki `.apkg` file with TTS audio.
-- **Multi-language TTS**: Azure, AWS Polly, and free Edge TTS support.
-- **Packed to Anki**: The resulting `.apkg` file is to be opened in Anki. The local server writes it to `~/Downloads/ankify`.
+- **Deck files**: the local server writes the `.apkg` files to `~/Downloads/ankify`.
 
 If the deck name is equal to the name of an existing deck in your Anki, it will be loaded directly into the existing deck. Clarification of possible note types: see [docs/Anki_note_types.md](docs/Anki_note_types.md). On the order of new cards, see [docs/Anki_new_card_order.md](docs/Anki_new_card_order.md).
 
