@@ -3,6 +3,12 @@
   "name": "Ankify Sync",
   "version": "0.2.0",
   "description": "Collects the texts you add and the phrases you saved in Google Translate into ~/Downloads/ankify for the Ankify MCP server. Unofficial, not affiliated with Google or Anki.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": ["alarms", "contextMenus", "downloads", "storage"],
   "host_permissions": ["https://translate.google.com/*"],
   "background": {
@@ -11,6 +17,10 @@
   },
   "action": {
     "default_title": "Ankify Sync",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
   }
 }

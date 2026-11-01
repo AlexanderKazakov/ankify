@@ -51,6 +51,7 @@ include = [
   "src/ankify/anki/templates/*.html",
   "src/ankify/anki/templates/*.css",
   "src/ankify/resources/*.json",
+  "src/ankify/resources/icons/*.png",
   "src/ankify/resources/skills",
   "src/ankify/resources/tts/*.json",
 ]
@@ -60,6 +61,7 @@ include = [
   "src/ankify/anki/templates/*.html",
   "src/ankify/anki/templates/*.css",
   "src/ankify/resources/*.json",
+  "src/ankify/resources/icons/*.png",
   "src/ankify/resources/skills",
   "src/ankify/resources/tts/*.json",
 ]

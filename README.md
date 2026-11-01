@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/logo/ankify-lockup-dark.png">
+    <img src="design/logo/ankify-lockup-light.png" alt="Ankify" width="330">
+  </picture>
+</p>
+
 # Ankify
 
 Create Anki decks with text-to-speech audio from a vocabulary table.

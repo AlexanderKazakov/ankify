@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <clipPath id="gap">
+      <path clip-rule="evenodd" d="M0 0H256V256H0Z M58 30H126A28 28 0 0 1 154 58V146A28 28 0 0 1 126 174H58A28 28 0 0 1 30 146V58A28 28 0 0 1 58 30Z"/>
+    </clipPath>
+  </defs>
+  <rect x="100" y="88" width="112" height="132" rx="22" fill="#81BDE6" clip-path="url(#gap)"/>
+  <polygon points="178.0,146.0 184.3,165.3 204.6,165.3 188.2,177.3 194.5,196.7 178.0,184.7 161.5,196.7 167.8,177.3 151.4,165.3 171.7,165.3" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round"/>
+  <rect x="36" y="36" width="112" height="132" rx="22" fill="#FFFFFF"/>
+  <g fill="none" stroke="#302F37" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M60 136L92 68L124 136"/>
+    <path d="M72 112H112"/>
+  </g>
+</svg>

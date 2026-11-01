@@ -1,3 +1,4 @@
+import base64
 import logging
 import os
 import re
@@ -14,6 +15,7 @@ from uuid import uuid4
 from pydantic import Field
 from dotenv import load_dotenv
 from fastmcp.server.providers.skills import SkillProvider
+from mcp.types import Icon
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -67,6 +69,22 @@ _configure_logging_for_runtime(
     logger=logging.getLogger("fastmcp"),
 )
 
+
+def _server_icon() -> Icon:
+    """The Ankify logo as a data URI. MCP clients show it next to the server name."""
+    png_bytes = (
+        resources.files("ankify.resources")
+        .joinpath("icons", "ankify-icon-128.png")
+        .read_bytes()
+    )
+    encoded = base64.b64encode(png_bytes).decode("ascii")
+    return Icon(
+        src=f"data:image/png;base64,{encoded}",
+        mimeType="image/png",
+        sizes=["128x128"],
+    )
+
+
 mcp = fastmcp.FastMCP(
     name="Ankify",
     instructions=(
@@ -76,6 +94,7 @@ mcp = fastmcp.FastMCP(
         "against server ankify - they are not local files and are not local skills."
     ),
     # website_url="https://github.com/AlexanderKazakov/ankify",
+    icons=[_server_icon()],
 )
 
 _resource_files = ExitStack()
