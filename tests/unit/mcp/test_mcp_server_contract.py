@@ -161,7 +161,7 @@ async def test_local_only_tool_is_not_registered_in_lambda(mcp_server):
 
     tool_names = {tool.name for tool in tools}
 
-    assert "get_new_Google_Translate_saved_phrases" not in tool_names
+    assert "get_new_input_from_Chrome_extension" not in tool_names
     assert "import_deck_into_Anki_desktop" not in tool_names
 
 
@@ -169,15 +169,22 @@ async def test_local_only_tool_is_not_registered_in_lambda(mcp_server):
 def local_server(mcp_server, monkeypatch, tmp_path):
     from fastmcp import FastMCP
 
-    from ankify import google_translate_saved
+    from ankify import chrome_extension_files, google_translate_saved, text_input
 
     monkeypatch.setattr(
-        google_translate_saved, "SNAPSHOTS_DIRECTORY", tmp_path / "Downloads" / "ankify"
+        chrome_extension_files,
+        "EXTENSION_FILES_DIRECTORY",
+        tmp_path / "Downloads" / "ankify",
     )
     monkeypatch.setattr(
         google_translate_saved,
         "PROCESSED_PHRASES_FILE",
         tmp_path / "ankify" / "processed_saved_phrases.json",
+    )
+    monkeypatch.setattr(
+        text_input,
+        "PROCESSED_TEXTS_FILE",
+        tmp_path / "ankify" / "processed_text_input.json",
     )
     server = FastMCP(name="Ankify local test")
     mcp_server.register_local_only_tools(server)
@@ -211,42 +218,117 @@ def _write_snapshot(path: Path, rows: list[list[str]]) -> None:
     path.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
 
 
-@pytest.mark.asyncio
-async def test_saved_phrases_tool_returns_new_rows_once(local_server, tmp_path):
-    from ankify import google_translate_saved
+def _write_text_input(path: Path, texts: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    content = {
+        "schema": 1,
+        "written_at": "2026-10-31T10:00:00.000Z",
+        "text_count": len(texts),
+        "texts": [
+            {
+                "text": text,
+                "added_at": f"2026-10-1{index}T00:00:00.000Z",
+                "edited_at": None,
+            }
+            for index, text in enumerate(texts)
+        ],
+    }
+    path.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
 
+
+@pytest.mark.asyncio
+async def test_extension_input_tool_returns_new_items_once(local_server):
+    from ankify import chrome_extension_files
+
+    directory = chrome_extension_files.EXTENSION_FILES_DIRECTORY
     _write_snapshot(
-        google_translate_saved.SNAPSHOTS_DIRECTORY / "saved-test.json",
+        directory / "google-translate-test.json",
         [["en", "ru", "excess", "избыток"], ["ru", "en", "кошка", "cat"]],
+    )
+    _write_text_input(
+        directory / "text-input-test.json",
+        [
+            "sich etwas zu Herzen nehmen",
+            "Der Zug hat Verspätung,\nweil der Lokführer krank ist.",
+        ],
     )
 
     async with Client(local_server) as client:
         tools = await client.list_tools()
-        first = await client.call_tool("get_new_Google_Translate_saved_phrases", {})
-        second = await client.call_tool("get_new_Google_Translate_saved_phrases", {})
+        first = await client.call_tool("get_new_input_from_Chrome_extension", {})
+        second = await client.call_tool("get_new_input_from_Chrome_extension", {})
 
-    assert "get_new_Google_Translate_saved_phrases" in {tool.name for tool in tools}
+    assert "get_new_input_from_Chrome_extension" in {tool.name for tool in tools}
     assert first.data.splitlines() == [
-        "2 phrases are saved in Google Translate (1 snapshot file). 2 of them are new "
-        "and listed below, oldest first.",
+        "Google Translate saved phrases: 2 in 1 snapshot file, 2 of them new, "
+        "listed below oldest first.",
         "",
         "| Source language | Target language | Source text | Target text |",
         "|---|---|---|---|",
         "| English | Russian | excess | избыток |",
         "| Russian | English | кошка | cat |",
+        "",
+        "Texts added in the Chrome extension: 2 in 1 file, 2 of them new, "
+        "listed below oldest first.",
+        "",
+        "1. sich etwas zu Herzen nehmen",
+        "2. Der Zug hat Verspätung,",
+        "   weil der Lokführer krank ist.",
     ]
-    assert second.data == (
-        "No new phrases. 2 phrases are saved in Google Translate (1 snapshot file) "
-        "and all of them were returned earlier."
-    )
+    assert second.data.splitlines() == [
+        "Google Translate saved phrases: 2 in 1 snapshot file, none of them new.",
+        "",
+        "Texts added in the Chrome extension: 2 in 1 file, none of them new.",
+    ]
 
 
 @pytest.mark.asyncio
-async def test_saved_phrases_tool_reports_missing_extension(local_server):
+async def test_extension_input_tool_works_with_one_source_only(local_server):
+    from ankify import chrome_extension_files
+
+    _write_text_input(
+        chrome_extension_files.EXTENSION_FILES_DIRECTORY / "text-input-test.json",
+        ["Schadenfreude"],
+    )
 
     async with Client(local_server) as client:
-        with pytest.raises(ToolError, match="No snapshot files"):
-            await client.call_tool("get_new_Google_Translate_saved_phrases", {})
+        result = await client.call_tool("get_new_input_from_Chrome_extension", {})
+
+    assert result.data.splitlines() == [
+        "Google Translate saved phrases: none.",
+        "",
+        "Texts added in the Chrome extension: 1 in 1 file, 1 of them new, "
+        "listed below oldest first.",
+        "",
+        "1. Schadenfreude",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_extension_input_tool_reports_missing_files_without_error(
+    local_server,
+):
+    async with Client(local_server) as client:
+        result = await client.call_tool("get_new_input_from_Chrome_extension", {})
+
+    assert result.data.splitlines() == [
+        "Google Translate saved phrases: none.",
+        "",
+        "Texts added in the Chrome extension: none.",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_extension_input_tool_fails_on_a_broken_file(local_server):
+    from ankify import chrome_extension_files
+
+    path = chrome_extension_files.EXTENSION_FILES_DIRECTORY / "text-input-broken.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{", encoding="utf-8")
+
+    async with Client(local_server) as client:
+        with pytest.raises(ToolError, match="text-input-broken.json"):
+            await client.call_tool("get_new_input_from_Chrome_extension", {})
 
 
 @pytest.mark.asyncio

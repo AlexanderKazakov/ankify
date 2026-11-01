@@ -21,9 +21,9 @@ The tools and instructions of this MCP server can be applied in different combin
 
 The input may be text the user pasted or something from the conversation, depending on what the user asks.
 
-The input can also come from Google Translate. When the user wants cards from the phrases they saved there, call the `get_new_Google_Translate_saved_phrases` tool. Notes:
+The input can also come from the Chrome extension: the phrases the user saved in Google Translate and the texts the user added in the extension. When the user wants cards from them, call the `get_new_input_from_Chrome_extension` tool. Notes:
 - This needs the Chrome extension installed. If the user has questions about it, point them to the Ankify docs.
-- The tool marks every returned phrase as processed. Calling it again returns nothing new until the user saves new phrases.
+- The tool marks every returned item as processed. Calling it again returns nothing new until the user saves or adds new items.
 
 ## Step 2: build the vocabulary table
 

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Ankify Sync</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="composer">
+    <textarea id="input" rows="1" placeholder="Paste or type text, then press Enter" autofocus></textarea>
+    <div id="composer-hint" class="hint" hidden>Enter adds · Shift+Enter for a new line</div>
+  </div>
+  <div id="list" class="list"></div>
+  <div id="write-error" class="write-error" hidden></div>
+  <div id="footer" class="footer">
+    <span id="status" class="status"></span>
+    <span class="spacer"></span>
+    <button id="sync" type="button" class="link">Sync now</button>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

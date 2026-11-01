@@ -128,23 +128,32 @@ Deploy to AWS Lambda for hosted MCP access. See [infra/README.md](infra/README.m
 
 - `convert_TSV_to_Anki_deck` - convert a TSV vocabulary table to an `.apkg` file with TTS audio. The AI client should read the skill resource before calling this tool.
 - `import_deck_into_Anki_desktop` - local server only. Imports the `.apkg` file into the Anki desktop app and syncs it to AnkiWeb, see below.
-- `get_new_Google_Translate_saved_phrases` - local server only. Returns the phrases you saved in Google Translate since the last call, as a Markdown table. It needs the Chrome extension below.
+- `get_new_input_from_Chrome_extension` - local server only. Returns what the Chrome extension collected since the last call: the phrases you saved in Google Translate as a Markdown table, and the texts you added in the extension as a list. It needs the Chrome extension below.
 
-### Google Translate saved phrases (Chrome extension)
+### Chrome extension: your own texts and Google Translate saved phrases
 
-If you save words in Google Translate (the "Saved" list with the star), the
-[chrome-extension](chrome-extension/README.md) copies that list to
-`~/Downloads/ankify/saved-<id>.json` every 15 minutes. The local MCP server reads
-those files through `get_new_Google_Translate_saved_phrases` and returns only the
-phrases it has not returned before. Ask the AI client for cards from your saved
-words, and it calls the tool first.
+The [chrome-extension](chrome-extension/README.md) collects input for the AI
+client in two ways and writes it to `~/Downloads/ankify`:
 
-The server remembers the returned phrases in `~/ankify/processed_saved_phrases.json`.
-Phrases you remove from the Saved list are forgotten, so saving them again makes
-them new again. Delete that file to start over.
+- You can add any text yourself: paste or type it in the extension popup, or
+  select text on a web page and choose "Add to Ankify" in the right-click menu.
+  The popup lists the texts you added, and you can edit or delete them there.
+  They go to `text-input-<id>.json`.
+- If you save words in Google Translate (the "Saved" list with the star), the
+  extension copies that list to `google-translate-<id>.json` every 15 minutes.
 
-This integration is unofficial. Google offers no API for the Saved list, so the
-extension reads the Saved page itself and can stop working when Google changes it.
+The local MCP server reads both files through `get_new_input_from_Chrome_extension`
+and returns only the items it has not returned before. Ask the AI client for cards
+from your added texts or saved words, and it calls the tool first.
+
+The server remembers the returned items in `~/ankify/processed_text_input.json`
+and `~/ankify/processed_saved_phrases.json`. Items you delete in the extension or
+remove from the Saved list are forgotten, so adding them again makes them new
+again. Delete those files to start over.
+
+The Google Translate part is unofficial. Google offers no API for the Saved list,
+so the extension reads the Saved page itself and can stop working when Google
+changes it.
 
 ### Automatic import into Anki (macOS)
 

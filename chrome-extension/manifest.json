@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
-  "name": "Ankify Sync for Google Translate",
-  "version": "0.1.0",
-  "description": "Copies the phrases you saved in Google Translate to ~/Downloads/ankify for the Ankify MCP server. Unofficial, not affiliated with Google.",
-  "permissions": ["alarms", "downloads", "storage"],
+  "name": "Ankify Sync",
+  "version": "0.2.0",
+  "description": "Collects the texts you add and the phrases you saved in Google Translate into ~/Downloads/ankify for the Ankify MCP server. Unofficial, not affiliated with Google or Anki.",
+  "permissions": ["alarms", "contextMenus", "downloads", "storage"],
   "host_permissions": ["https://translate.google.com/*"],
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
   "action": {
-    "default_title": "Ankify Sync: click to sync saved phrases now"
+    "default_title": "Ankify Sync",
+    "default_popup": "popup.html"
   }
 }

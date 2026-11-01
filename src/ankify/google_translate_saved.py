@@ -1,7 +1,7 @@
 """Reads the Google Translate "Saved" snapshots written by the Ankify Chrome extension.
 
 The extension (see `chrome-extension/` in the repository) writes one JSON file per
-Chrome profile to `~/Downloads/ankify/saved-<install id>.json`. Each file holds the
+Chrome profile to `~/Downloads/ankify/google-translate-<install id>.json`. Each file holds the
 complete saved list of one Google account. This module merges those files and keeps
 track of the phrases that were already handed to the AI client.
 
@@ -14,13 +14,12 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
+from .chrome_extension_files import EXTENSION_FILES_DIRECTORY
 from .logging import get_logger
 
 logger = get_logger(__name__)
 
-# The Chrome extension can only write below the Chrome download directory.
-SNAPSHOTS_DIRECTORY = Path("~/Downloads/ankify").expanduser()
-SNAPSHOT_FILE_PATTERN = "saved-*.json"
+SNAPSHOT_FILE_PATTERN = "google-translate-*.json"
 PROCESSED_PHRASES_FILE = Path("~/ankify/processed_saved_phrases.json").expanduser()
 
 SNAPSHOT_SCHEMA_VERSION = 1
@@ -118,16 +117,11 @@ def read_all_snapshots(directory: Path) -> tuple[list[SavedPhrase], int]:
     """Merges every snapshot file in the directory.
 
     Returns the distinct phrases, oldest first, and the number of files read.
-    The same phrase saved in several accounts is kept once.
-    Raises SnapshotError when there is no snapshot file or one of them is not valid.
+    The same phrase saved in several accounts is kept once. Without files the
+    result is an empty list and zero.
+    Raises SnapshotError when one of the files is not valid.
     """
     files = sorted(directory.glob(SNAPSHOT_FILE_PATTERN)) if directory.is_dir() else []
-    if not files:
-        raise SnapshotError(
-            f"No snapshot files matching {SNAPSHOT_FILE_PATTERN} in {directory}. "
-            "Install the Ankify Chrome extension (chrome-extension/README.md in the "
-            "ankify repository) and let it run once, or click its icon to sync now."
-        )
 
     merged: list[SavedPhrase] = []
     for path in files:
@@ -174,15 +168,23 @@ def take_new_phrases(
     """Returns the saved phrases that were not returned before, and marks them as returned.
 
     Steps, in this order:
-    1. Merge all snapshot files.
+    1. Merge all snapshot files. Without files, return an empty result and leave
+       the processed set untouched.
     2. Drop from the processed set every phrase that is no longer saved.
     3. Select the phrases that are not in the processed set.
     4. Add the selected phrases to the processed set and save it.
     """
-    snapshots_directory = snapshots_directory or SNAPSHOTS_DIRECTORY
+    snapshots_directory = snapshots_directory or EXTENSION_FILES_DIRECTORY
     processed_file = processed_file or PROCESSED_PHRASES_FILE
 
     saved, file_count = read_all_snapshots(snapshots_directory)
+    if file_count == 0:
+        logger.info(
+            "No snapshot files matching %s in %s",
+            SNAPSHOT_FILE_PATTERN,
+            snapshots_directory,
+        )
+        return NewPhrasesResult(new_phrases=[], total_saved=0, snapshot_files=0)
     saved_keys = {phrase.key for phrase in saved}
 
     processed = load_processed_keys(processed_file)

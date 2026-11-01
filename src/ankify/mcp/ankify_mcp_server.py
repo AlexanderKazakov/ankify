@@ -17,7 +17,12 @@ from fastmcp.server.providers.skills import SkillProvider
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from ankify import anki_desktop, google_translate_saved
+from ankify import (
+    anki_desktop,
+    chrome_extension_files,
+    google_translate_saved,
+    text_input,
+)
 from ankify.anki.anki_deck_creator import AnkiDeckCreator
 from ankify.settings import (
     AWSProviderAccess,
@@ -265,6 +270,27 @@ def convert_TSV_to_Anki_deck(
     return _upload_to_s3_if_lambda(output_file)
 
 
+def _source_status(
+    label: str,
+    *,
+    total: int,
+    files: int,
+    file_noun: str,
+    new_count: int,
+    listing: str,
+) -> str:
+    """One section of the get_new_input_from_Chrome_extension result."""
+    if total == 0:
+        return f"{label}: none."
+    files_text = f"{files} {file_noun}" if files == 1 else f"{files} {file_noun}s"
+    if new_count == 0:
+        return f"{label}: {total} in {files_text}, none of them new."
+    return (
+        f"{label}: {total} in {files_text}, {new_count} of them new, "
+        f"listed below oldest first.\n\n{listing}"
+    )
+
+
 def register_local_only_tools(server: fastmcp.FastMCP) -> None:
     """Registers the tools that read files on the app user's computer.
 
@@ -272,54 +298,61 @@ def register_local_only_tools(server: fastmcp.FastMCP) -> None:
     """
 
     @server.tool()
-    def get_new_Google_Translate_saved_phrases() -> str:
+    def get_new_input_from_Chrome_extension() -> str:
         """
-        Returns the phrases the user saved in Google Translate since the last call.
+        Returns the input the user collected in the Ankify Chrome extension since
+        the last call: the phrases the user saved in Google Translate, and the texts
+        the user added in the extension.
 
-        The Ankify Chrome extension copies the user's Google Translate "Saved" list
-        to ~/Downloads/ankify/saved-*.json every 15 minutes. This tool reads those
-        files and returns the phrases that were not returned before, as a Markdown
-        table with the columns: Source language, Target language, Source text,
-        Target text. Rows may go in both directions (for example English to Russian
-        and Russian to English). The Google translation in each row is a hint, not
-        the final card text.
+        The Google Translate phrases come as a Markdown table with the columns:
+        Source language, Target language, Source text, Target text. Rows may go in
+        both directions (for example English to Russian and Russian to English). The
+        Google translation in each row is a hint, not the final card text. The added
+        texts come as a free-form text, with or without translation.
 
         IMPORTANT: Before using the result, read and follow the MCP resource
-        skill://anki-vocabulary-builder/SKILL.md exposed by this same server (ankify),
-        section "Input from Google Translate saved phrases".
+        skill://anki-vocabulary-builder/SKILL.md exposed by this same server (ankify).
 
-        Every returned phrase is marked as returned in the same call. Calling the
+        Every returned item is marked as returned in the same call. Calling the
         tool again in the same conversation returns nothing new. Keep the returned
-        table in the conversation instead of calling the tool again.
+        result in the conversation instead of calling the tool again.
 
-        Phrases removed from the Google Translate "Saved" list are forgotten, so
-        saving the same phrase again later makes it new again.
+        Items the user removed from the Google Translate "Saved" list or deleted in
+        the extension are forgotten, so adding them again later makes them new again.
 
         Returns:
-            A short status line followed by the Markdown table of new phrases, or a
-            status line saying that there are no new phrases.
+            One status line per source, followed by its new items when there are any.
         """
-        logger.info("Received TOOL request: get_new_Google_Translate_saved_phrases")
+        logger.info("Received TOOL request: get_new_input_from_Chrome_extension")
+        directory = chrome_extension_files.EXTENSION_FILES_DIRECTORY
         try:
-            result = google_translate_saved.take_new_phrases()
-        except google_translate_saved.SnapshotError as e:
+            from_google_translate = google_translate_saved.take_new_phrases(directory)
+            from_extension_itself = text_input.take_new_texts(directory)
+        except (google_translate_saved.SnapshotError, text_input.TextInputError) as e:
             logger.error("%s", e)
             raise ValueError(str(e))
 
-        files = "file" if result.snapshot_files == 1 else "files"
-        if not result.new_phrases:
-            return (
-                f"No new phrases. {result.total_saved} phrases are saved in Google "
-                f"Translate ({result.snapshot_files} snapshot {files}) and all of them "
-                "were returned earlier."
-            )
-        status = (
-            f"{result.total_saved} phrases are saved in Google Translate "
-            f"({result.snapshot_files} snapshot {files}). {len(result.new_phrases)} "
-            "of them are new and listed below, oldest first."
-        )
-        table = google_translate_saved.format_markdown_table(result.new_phrases)
-        return f"{status}\n\n{table}"
+        sections = [
+            _source_status(
+                "Google Translate saved phrases",
+                total=from_google_translate.total_saved,
+                files=from_google_translate.snapshot_files,
+                file_noun="snapshot file",
+                new_count=len(from_google_translate.new_phrases),
+                listing=google_translate_saved.format_markdown_table(
+                    from_google_translate.new_phrases
+                ),
+            ),
+            _source_status(
+                "Texts added in the Chrome extension",
+                total=from_extension_itself.total_texts,
+                files=from_extension_itself.text_input_files,
+                file_noun="file",
+                new_count=len(from_extension_itself.new_texts),
+                listing=text_input.format_markdown_list(from_extension_itself.new_texts),
+            ),
+        ]
+        return "\n\n".join(sections)
 
     @server.tool()
     def import_deck_into_Anki_desktop(

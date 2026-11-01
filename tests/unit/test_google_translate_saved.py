@@ -59,7 +59,7 @@ def processed_file(tmp_path: Path) -> Path:
 
 
 def test_read_snapshot_file_returns_phrases_with_account(snapshots_directory):
-    path = snapshots_directory / "saved-one.json"
+    path = snapshots_directory / "google-translate-one.json"
     _write_snapshot(path, [CAT], account="person@example.com")
 
     phrases = gts.read_snapshot_file(path)
@@ -94,7 +94,7 @@ def test_read_snapshot_file_returns_phrases_with_account(snapshots_directory):
 def test_read_snapshot_file_rejects_invalid_files(
     snapshots_directory, content, message
 ):
-    path = snapshots_directory / "saved-bad.json"
+    path = snapshots_directory / "google-translate-bad.json"
     path.parent.mkdir(parents=True)
     path.write_text(content, encoding="utf-8")
 
@@ -105,9 +105,13 @@ def test_read_snapshot_file_rejects_invalid_files(
 def test_read_all_snapshots_merges_files_oldest_first_without_duplicates(
     snapshots_directory,
 ):
-    _write_snapshot(snapshots_directory / "saved-profile-a.json", [CAT, EXCESS])
+    _write_snapshot(
+        snapshots_directory / "google-translate-profile-a.json", [CAT, EXCESS]
+    )
     # The second account saved the same phrase and one more.
-    _write_snapshot(snapshots_directory / "saved-profile-b.json", [EXCESS, BOTHER])
+    _write_snapshot(
+        snapshots_directory / "google-translate-profile-b.json", [EXCESS, BOTHER]
+    )
 
     phrases, file_count = gts.read_all_snapshots(snapshots_directory)
 
@@ -119,26 +123,27 @@ def test_read_all_snapshots_merges_files_oldest_first_without_duplicates(
     ]
 
 
-def test_read_all_snapshots_without_files_raises(snapshots_directory):
-    with pytest.raises(gts.SnapshotError, match="No snapshot files"):
-        gts.read_all_snapshots(snapshots_directory)
+def test_read_all_snapshots_without_files_returns_nothing(snapshots_directory):
+    assert gts.read_all_snapshots(snapshots_directory) == ([], 0)
 
     snapshots_directory.mkdir(parents=True)
     (snapshots_directory / "other.json").write_text("{}", encoding="utf-8")
-    with pytest.raises(gts.SnapshotError, match="No snapshot files"):
-        gts.read_all_snapshots(snapshots_directory)
+    (snapshots_directory / "text-input-a.json").write_text("{}", encoding="utf-8")
+    assert gts.read_all_snapshots(snapshots_directory) == ([], 0)
 
 
 def test_read_all_snapshots_fails_when_one_file_is_broken(snapshots_directory):
-    _write_snapshot(snapshots_directory / "saved-good.json", [CAT])
-    (snapshots_directory / "saved-broken.json").write_text("{", encoding="utf-8")
+    _write_snapshot(snapshots_directory / "google-translate-good.json", [CAT])
+    (snapshots_directory / "google-translate-broken.json").write_text(
+        "{", encoding="utf-8"
+    )
 
-    with pytest.raises(gts.SnapshotError, match="saved-broken.json"):
+    with pytest.raises(gts.SnapshotError, match="google-translate-broken.json"):
         gts.read_all_snapshots(snapshots_directory)
 
 
 def test_take_new_phrases_returns_everything_once(snapshots_directory, processed_file):
-    _write_snapshot(snapshots_directory / "saved-a.json", [CAT, EXCESS])
+    _write_snapshot(snapshots_directory / "google-translate-a.json", [CAT, EXCESS])
 
     first = gts.take_new_phrases(snapshots_directory, processed_file)
     second = gts.take_new_phrases(snapshots_directory, processed_file)
@@ -162,10 +167,12 @@ def test_take_new_phrases_returns_everything_once(snapshots_directory, processed
 def test_take_new_phrases_returns_only_rows_added_since_last_call(
     snapshots_directory, processed_file
 ):
-    _write_snapshot(snapshots_directory / "saved-a.json", [EXCESS])
+    _write_snapshot(snapshots_directory / "google-translate-a.json", [EXCESS])
     gts.take_new_phrases(snapshots_directory, processed_file)
 
-    _write_snapshot(snapshots_directory / "saved-a.json", [CAT, EXCESS, BOTHER])
+    _write_snapshot(
+        snapshots_directory / "google-translate-a.json", [CAT, EXCESS, BOTHER]
+    )
     result = gts.take_new_phrases(snapshots_directory, processed_file)
 
     assert [phrase.source_text for phrase in result.new_phrases] == [
@@ -177,18 +184,18 @@ def test_take_new_phrases_returns_only_rows_added_since_last_call(
 def test_take_new_phrases_forgets_rows_that_were_removed_from_google(
     snapshots_directory, processed_file
 ):
-    _write_snapshot(snapshots_directory / "saved-a.json", [CAT, EXCESS])
+    _write_snapshot(snapshots_directory / "google-translate-a.json", [CAT, EXCESS])
     gts.take_new_phrases(snapshots_directory, processed_file)
 
     # The app user cleared the Saved list in Google Translate.
-    _write_snapshot(snapshots_directory / "saved-a.json", [])
+    _write_snapshot(snapshots_directory / "google-translate-a.json", [])
     cleared = gts.take_new_phrases(snapshots_directory, processed_file)
     assert cleared.new_phrases == []
     assert cleared.total_saved == 0
     assert json.loads(processed_file.read_text(encoding="utf-8"))["phrases"] == []
 
     # The same phrase saved again is new again.
-    _write_snapshot(snapshots_directory / "saved-a.json", [CAT])
+    _write_snapshot(snapshots_directory / "google-translate-a.json", [CAT])
     again = gts.take_new_phrases(snapshots_directory, processed_file)
     assert [phrase.source_text for phrase in again.new_phrases] == ["кошка"]
 
@@ -196,12 +203,14 @@ def test_take_new_phrases_forgets_rows_that_were_removed_from_google(
 def test_take_new_phrases_treats_the_whole_row_as_the_key(
     snapshots_directory, processed_file
 ):
-    _write_snapshot(snapshots_directory / "saved-a.json", [CAT])
+    _write_snapshot(snapshots_directory / "google-translate-a.json", [CAT])
     gts.take_new_phrases(snapshots_directory, processed_file)
 
     # Same source text, different translation: a different phrase.
     retranslated = _row("ru", "en", "кошка", "a cat", "2026-10-06T09:00:00.000Z")
-    _write_snapshot(snapshots_directory / "saved-a.json", [CAT, retranslated])
+    _write_snapshot(
+        snapshots_directory / "google-translate-a.json", [CAT, retranslated]
+    )
     result = gts.take_new_phrases(snapshots_directory, processed_file)
 
     assert [phrase.target_text for phrase in result.new_phrases] == ["a cat"]
@@ -212,9 +221,11 @@ def test_take_new_phrases_does_not_touch_processed_set_when_snapshots_are_missin
 ):
     gts.save_processed_keys(processed_file, {("ru", "en", "кошка", "cat")})
 
-    with pytest.raises(gts.SnapshotError):
-        gts.take_new_phrases(snapshots_directory, processed_file)
+    result = gts.take_new_phrases(snapshots_directory, processed_file)
 
+    assert result == gts.NewPhrasesResult(
+        new_phrases=[], total_saved=0, snapshot_files=0
+    )
     assert gts.load_processed_keys(processed_file) == {("ru", "en", "кошка", "cat")}
 
 

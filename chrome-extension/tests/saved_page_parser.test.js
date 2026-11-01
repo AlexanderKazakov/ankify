@@ -1,4 +1,4 @@
-// Run with: node --test chrome-extension/tests/
+// Run with: node --test chrome-extension/tests/saved_page_parser.test.js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

@@ -1,0 +1,222 @@
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --bg-muted: #fafafa;
+  --bg-hover: #f4f4f6;
+  --bg-fresh: #e4efff;
+  --text: #1d1d1f;
+  --text-muted: #86868b;
+  --border: #ececf0;
+  --border-strong: #d2d2d7;
+  --accent: #0a84ff;
+  --accent-ring: rgba(10, 132, 255, 0.2);
+  --error: #c5221f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1f1f21;
+    --bg-muted: #19191b;
+    --bg-hover: #29292d;
+    --bg-fresh: #1d2f4d;
+    --text: #f2f2f4;
+    --text-muted: #9a9aa0;
+    --border: #2f2f34;
+    --border-strong: #3e3e45;
+    --accent: #4da3ff;
+    --accent-ring: rgba(77, 163, 255, 0.28);
+    --error: #ff6b63;
+  }
+}
+
+body {
+  width: 340px;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font: inherit;
+  line-height: 1.4;
+  color: inherit;
+  background: var(--bg);
+  outline: none;
+  /* About six lines. Longer text scrolls inside the box. */
+  max-height: 126px;
+  overflow-y: auto;
+}
+
+textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.composer {
+  padding: 12px 12px 10px;
+}
+
+.hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 6px 2px 0;
+}
+
+.list {
+  max-height: 400px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.row:last-child {
+  border-bottom: none;
+}
+
+.row:hover {
+  background: var(--bg-hover);
+}
+
+.row .text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  cursor: text;
+}
+
+.row .time {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  padding-top: 2px;
+  min-width: 34px;
+  text-align: right;
+}
+
+.row .delete {
+  visibility: hidden;
+  color: var(--text-muted);
+  border: none;
+  background: none;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.row:hover .delete {
+  visibility: visible;
+}
+
+.row .delete:hover {
+  color: var(--text);
+}
+
+.row.editing {
+  display: block;
+  background: var(--bg-hover);
+}
+
+.row.editing textarea {
+  padding: 6px 8px;
+}
+
+.row.editing .hint {
+  margin-top: 5px;
+}
+
+.row.flash {
+  animation: flash 1.5s ease-out;
+}
+
+@keyframes flash {
+  from { background: var(--bg-fresh); }
+  to { background: transparent; }
+}
+
+.undo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.empty {
+  padding: 26px 16px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.write-error {
+  font-size: 11px;
+  color: var(--error);
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 11px;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
+  background: var(--bg-muted);
+}
+
+.footer.error .status {
+  color: var(--error);
+}
+
+.footer .status {
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.link {
+  font: inherit;
+  color: var(--accent);
+  border: none;
+  background: none;
+  cursor: pointer;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.link:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}

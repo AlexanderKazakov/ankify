@@ -153,7 +153,7 @@ export function extractAccountEmail(html) {
 }
 
 /**
- * Builds the snapshot object that is written to ~/Downloads/ankify/saved-<id>.json.
+ * Builds the snapshot object that is written to ~/Downloads/ankify/google-translate-<id>.json.
  * @param {string} html
  * @param {Date} now
  */
