@@ -161,9 +161,11 @@ and returns only the items it has not returned before. Ask the AI client for car
 from your added texts or saved words, and it calls the tool first.
 
 The server remembers the returned items in `~/ankify/processed_text_input.json`
-and `~/ankify/processed_saved_phrases.json`. Items you delete in the extension or
-remove from the Saved list are forgotten, so adding them again makes them new
-again. Delete those files to start over.
+and `~/ankify/processed_saved_phrases.json`, per extension file. Items you delete
+in the extension or remove from the Saved list are forgotten, so adding them again
+makes them new again. A missing extension file forgets nothing: you can delete
+`~/Downloads/ankify` at any time, and a Chrome profile that has not written its
+files yet does not matter. Delete the two files in `~/ankify` to start over.
 
 The Google Translate part is unofficial. Google offers no API for the Saved list,
 so the extension reads the Saved page itself and can stop working when Google

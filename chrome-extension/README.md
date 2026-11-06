@@ -165,7 +165,8 @@ uses. The MCP server maps them to language names.
 If you remove and reinstall the extension, it gets a new install id and writes
 new files. The old files stay in `~/Downloads/ankify` with their last content
 and the MCP server keeps reading them. Delete them by hand. The same applies to
-a Chrome profile you stopped using.
+a Chrome profile you stopped using. Deleting a file does not make its items new
+again: the server remembers what it returned from each file.
 
 Versions before 0.2.0 wrote the Google Translate file as
 `saved-<install id>.json`. The server no longer reads that name. Delete the old

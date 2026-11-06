@@ -6,8 +6,10 @@ every text the app user added in that profile and has not deleted. The texts hav
 no translation and no language tag. This module merges those files and keeps track
 of the texts that were already handed to the AI client.
 
-A text is identified by its content. The processed set is stored in
-`~/ankify/processed_text_input.json`.
+A text is identified by its content. The texts already returned are stored in
+`~/ankify/processed_text_input.json`, grouped by the text input file they were read
+from. A text is forgotten when every text input file that listed it is present and
+no longer lists it. A missing text input file forgets nothing.
 """
 
 import json
@@ -24,6 +26,9 @@ PROCESSED_TEXTS_FILE = Path("~/ankify/processed_text_input.json").expanduser()
 
 TEXT_INPUT_SCHEMA_VERSION = 1
 PROCESSED_SCHEMA_VERSION = 1
+
+ProcessedTexts = dict[str, set[str]]
+"""The texts already returned, grouped by text input file name."""
 
 
 class TextInputError(ValueError):
@@ -87,20 +92,24 @@ def read_text_input_file(path: Path) -> list[InputText]:
     return texts
 
 
-def read_all_text_input_files(directory: Path) -> tuple[list[InputText], int]:
-    """Merges every text input file in the directory.
+def read_all_text_input_files(directory: Path) -> dict[str, list[InputText]]:
+    """Reads every text input file in the directory.
 
-    Returns the distinct texts, oldest first, and the number of files read. The same
-    text added in several Chrome profiles is kept once. Without files the result is
-    an empty list and zero. Raises TextInputError when one of the files is not valid.
+    Returns the texts of each file by file name, in file name order. Without files
+    the result is empty. Raises TextInputError when one of the files is not valid.
     """
     files = (
         sorted(directory.glob(TEXT_INPUT_FILE_PATTERN)) if directory.is_dir() else []
     )
+    return {path.name: read_text_input_file(path) for path in files}
 
-    merged: list[InputText] = []
-    for path in files:
-        merged.extend(read_text_input_file(path))
+
+def merge_text_input_files(files: dict[str, list[InputText]]) -> list[InputText]:
+    """Returns the distinct texts of all text input files, oldest first.
+
+    The same text added in several Chrome profiles is kept once.
+    """
+    merged = [item for items in files.values() for item in items]
     merged.sort(key=lambda item: item.added_at)
 
     distinct: list[InputText] = []
@@ -110,24 +119,42 @@ def read_all_text_input_files(directory: Path) -> tuple[list[InputText], int]:
             continue
         seen.add(item.text)
         distinct.append(item)
-    return distinct, len(files)
+    return distinct
 
 
-def load_processed_texts(path: Path) -> set[str]:
-    """Loads the set of texts that were already returned. Missing file means empty set."""
+def load_processed_texts(path: Path) -> ProcessedTexts:
+    """Loads the texts that were already returned, by text input file name.
+
+    A missing file means nothing was returned yet. Groups without texts are left out.
+    """
     if not path.exists():
-        return set()
+        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        texts = data["texts"]
-        return {str(text) for text in texts}
-    except (OSError, ValueError, KeyError, TypeError) as e:
+        if data["schema"] != PROCESSED_SCHEMA_VERSION:
+            raise ValueError(
+                f"schema {data['schema']!r} is not {PROCESSED_SCHEMA_VERSION}"
+            )
+        groups = {
+            str(file_name): {str(text) for text in texts}
+            for file_name, texts in data["files"].items()
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise TextInputError(f"Cannot read processed texts file {path}: {e}") from e
+    return {file_name: texts for file_name, texts in groups.items() if texts}
 
 
-def save_processed_texts(path: Path, texts: set[str]) -> None:
+def save_processed_texts(path: Path, processed: ProcessedTexts) -> None:
+    """Writes the processed texts. Groups without texts are left out."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = {"schema": PROCESSED_SCHEMA_VERSION, "texts": sorted(texts)}
+    data = {
+        "schema": PROCESSED_SCHEMA_VERSION,
+        "files": {
+            file_name: sorted(texts)
+            for file_name, texts in sorted(processed.items())
+            if texts
+        },
+    }
     path.write_text(
         json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
     )
@@ -140,43 +167,49 @@ def take_new_texts(
     """Returns the texts that were not returned before, and marks them as returned.
 
     Steps, in this order:
-    1. Merge all text input files. Without files, return an empty result and leave
-       the processed set untouched.
-    2. Drop from the processed set every text that is no longer in the files.
-    3. Select the texts that are not in the processed set.
-    4. Add the selected texts to the processed set and save it.
+    1. Read all text input files. Without files, return an empty result and leave
+       the processed texts untouched.
+    2. Select the texts that are in no group of the processed texts.
+    3. Replace the group of every text input file that is present with the texts
+       the file holds now. This marks the selected texts as returned and forgets
+       the texts the app user deleted in that profile. Groups of files that are
+       not present stay as they are. Save.
     """
     directory = directory or EXTENSION_FILES_DIRECTORY
     processed_file = processed_file or PROCESSED_TEXTS_FILE
 
-    texts, file_count = read_all_text_input_files(directory)
-    if file_count == 0:
+    files = read_all_text_input_files(directory)
+    if not files:
         logger.info(
             "No text input files matching %s in %s", TEXT_INPUT_FILE_PATTERN, directory
         )
         return NewTextsResult(new_texts=[], total_texts=0, text_input_files=0)
-    current = {item.text for item in texts}
+    texts = merge_text_input_files(files)
 
     processed = load_processed_texts(processed_file)
-    pruned = processed - current
-    processed &= current
-    if pruned:
-        logger.info(
-            "Dropped %d processed texts that were deleted in the extension", len(pruned)
-        )
+    processed_before: set[str] = set().union(*processed.values())
+    new_texts = [item for item in texts if item.text not in processed_before]
 
-    new_texts = [item for item in texts if item.text not in processed]
-    processed |= {item.text for item in new_texts}
+    for file_name, items in files.items():
+        current = {item.text for item in items}
+        dropped = processed.get(file_name, set()) - current
+        if dropped:
+            logger.info(
+                "Dropped %d processed texts that are no longer in %s",
+                len(dropped),
+                file_name,
+            )
+        processed[file_name] = current
     save_processed_texts(processed_file, processed)
 
     logger.info(
         "%d texts in %d text input files, %d of them new",
         len(texts),
-        file_count,
+        len(files),
         len(new_texts),
     )
     return NewTextsResult(
-        new_texts=new_texts, total_texts=len(texts), text_input_files=file_count
+        new_texts=new_texts, total_texts=len(texts), text_input_files=len(files)
     )
 
 

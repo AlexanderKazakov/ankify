@@ -6,7 +6,10 @@ complete saved list of one Google account. This module merges those files and ke
 track of the phrases that were already handed to the AI client.
 
 A phrase is identified by the whole row: source language, target language, source
-text and target text. The processed set is stored in `~/ankify/processed_saved_phrases.json`.
+text and target text. The phrases already returned are stored in
+`~/ankify/processed_saved_phrases.json`, grouped by the snapshot file they were read
+from. A phrase is forgotten when every snapshot file that listed it is present and
+no longer lists it. A missing snapshot file forgets nothing.
 """
 
 import json
@@ -26,6 +29,8 @@ SNAPSHOT_SCHEMA_VERSION = 1
 PROCESSED_SCHEMA_VERSION = 1
 
 PhraseKey = tuple[str, str, str, str]
+ProcessedKeys = dict[str, set[PhraseKey]]
+"""The phrases already returned, grouped by snapshot file name."""
 
 
 class SnapshotError(ValueError):
@@ -113,19 +118,23 @@ def _required_text(row: dict, field: str) -> str:
     return value
 
 
-def read_all_snapshots(directory: Path) -> tuple[list[SavedPhrase], int]:
-    """Merges every snapshot file in the directory.
+def read_all_snapshots(directory: Path) -> dict[str, list[SavedPhrase]]:
+    """Reads every snapshot file in the directory.
 
-    Returns the distinct phrases, oldest first, and the number of files read.
-    The same phrase saved in several accounts is kept once. Without files the
-    result is an empty list and zero.
+    Returns the phrases of each file by file name, in file name order. Without
+    files the result is empty.
     Raises SnapshotError when one of the files is not valid.
     """
     files = sorted(directory.glob(SNAPSHOT_FILE_PATTERN)) if directory.is_dir() else []
+    return {path.name: read_snapshot_file(path) for path in files}
 
-    merged: list[SavedPhrase] = []
-    for path in files:
-        merged.extend(read_snapshot_file(path))
+
+def merge_snapshots(snapshots: dict[str, list[SavedPhrase]]) -> list[SavedPhrase]:
+    """Returns the distinct phrases of all snapshot files, oldest first.
+
+    The same phrase saved in several accounts is kept once.
+    """
+    merged = [phrase for phrases in snapshots.values() for phrase in phrases]
     merged.sort(key=lambda phrase: phrase.saved_at)
 
     distinct: list[SavedPhrase] = []
@@ -135,26 +144,43 @@ def read_all_snapshots(directory: Path) -> tuple[list[SavedPhrase], int]:
             continue
         seen.add(phrase.key)
         distinct.append(phrase)
-    return distinct, len(files)
+    return distinct
 
 
-def load_processed_keys(path: Path) -> set[PhraseKey]:
-    """Loads the set of phrases that were already returned. Missing file means empty set."""
+def load_processed_keys(path: Path) -> ProcessedKeys:
+    """Loads the phrases that were already returned, by snapshot file name.
+
+    A missing file means nothing was returned yet. Groups without phrases are left out.
+    """
     if not path.exists():
-        return set()
+        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        phrases = data["phrases"]
-        return {tuple(str(part) for part in row) for row in phrases if len(row) == 4}
-    except (OSError, ValueError, KeyError, TypeError) as e:
+        if data["schema"] != PROCESSED_SCHEMA_VERSION:
+            raise ValueError(
+                f"schema {data['schema']!r} is not {PROCESSED_SCHEMA_VERSION}"
+            )
+        groups = {
+            str(file_name): {
+                tuple(str(part) for part in row) for row in rows if len(row) == 4
+            }
+            for file_name, rows in data["files"].items()
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise SnapshotError(f"Cannot read processed phrases file {path}: {e}") from e
+    return {file_name: keys for file_name, keys in groups.items() if keys}
 
 
-def save_processed_keys(path: Path, keys: set[PhraseKey]) -> None:
+def save_processed_keys(path: Path, processed: ProcessedKeys) -> None:
+    """Writes the processed phrases. Groups without phrases are left out."""
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {
         "schema": PROCESSED_SCHEMA_VERSION,
-        "phrases": sorted(list(key) for key in keys),
+        "files": {
+            file_name: sorted(list(key) for key in keys)
+            for file_name, keys in sorted(processed.items())
+            if keys
+        },
     }
     path.write_text(
         json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
@@ -168,47 +194,53 @@ def take_new_phrases(
     """Returns the saved phrases that were not returned before, and marks them as returned.
 
     Steps, in this order:
-    1. Merge all snapshot files. Without files, return an empty result and leave
-       the processed set untouched.
-    2. Drop from the processed set every phrase that is no longer saved.
-    3. Select the phrases that are not in the processed set.
-    4. Add the selected phrases to the processed set and save it.
+    1. Read all snapshot files. Without files, return an empty result and leave
+       the processed phrases untouched.
+    2. Select the phrases that are in no group of the processed phrases.
+    3. Replace the group of every snapshot file that is present with the phrases
+       the file holds now. This marks the selected phrases as returned and forgets
+       the phrases the app user removed from that account. Groups of files that
+       are not present stay as they are. Save.
     """
     snapshots_directory = snapshots_directory or EXTENSION_FILES_DIRECTORY
     processed_file = processed_file or PROCESSED_PHRASES_FILE
 
-    saved, file_count = read_all_snapshots(snapshots_directory)
-    if file_count == 0:
+    snapshots = read_all_snapshots(snapshots_directory)
+    if not snapshots:
         logger.info(
             "No snapshot files matching %s in %s",
             SNAPSHOT_FILE_PATTERN,
             snapshots_directory,
         )
         return NewPhrasesResult(new_phrases=[], total_saved=0, snapshot_files=0)
-    saved_keys = {phrase.key for phrase in saved}
+    saved = merge_snapshots(snapshots)
 
     processed = load_processed_keys(processed_file)
-    pruned = processed - saved_keys
-    processed &= saved_keys
-    if pruned:
-        logger.info(
-            "Dropped %d processed phrases that are no longer saved", len(pruned)
-        )
+    processed_before: set[PhraseKey] = set().union(*processed.values())
+    new_phrases = [phrase for phrase in saved if phrase.key not in processed_before]
 
-    new_phrases = [phrase for phrase in saved if phrase.key not in processed]
-    processed |= {phrase.key for phrase in new_phrases}
+    for file_name, phrases in snapshots.items():
+        keys = {phrase.key for phrase in phrases}
+        dropped = processed.get(file_name, set()) - keys
+        if dropped:
+            logger.info(
+                "Dropped %d processed phrases that are no longer in %s",
+                len(dropped),
+                file_name,
+            )
+        processed[file_name] = keys
     save_processed_keys(processed_file, processed)
 
     logger.info(
         "%d saved phrases in %d snapshot files, %d of them new",
         len(saved),
-        file_count,
+        len(snapshots),
         len(new_phrases),
     )
     return NewPhrasesResult(
         new_phrases=new_phrases,
         total_saved=len(saved),
-        snapshot_files=file_count,
+        snapshot_files=len(snapshots),
     )
 
 
