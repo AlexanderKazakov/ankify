@@ -88,9 +88,12 @@ class AzureTTSSingleLanguageClient(TTSSingleLanguageClient):
         for text in entities:
             entities[text] = self._synthesize_single(text, language, cost_tracker)
 
+    # 4 attempts with waits of 1, 2 and 4 seconds.
+    # The free Azure pricing tier answers 429 (too many requests) at irregular times.
+    # Most of these answers pass 1 or 2 seconds later, a few need more time.
     @retry(
         reraise=True,
-        stop=stop_after_attempt(3),
+        stop=stop_after_attempt(4),
         wait=wait_exponential(),
         retry=retry_if_exception_type((RuntimeError,)),
     )
