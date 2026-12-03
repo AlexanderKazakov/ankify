@@ -62,6 +62,28 @@ export function isSavedRow(row) {
 }
 
 /**
+ * Returns the rows when the data of a block has the form of the saved list.
+ * Returns null for every other block.
+ * A saved list with phrases is [[row, row, ...]].
+ * Google sends an empty saved list as [] (seen on the real page on 2026-12-03).
+ * [[]] also counts as an empty saved list.
+ * @param {unknown} data
+ * @returns {unknown[][] | null}
+ */
+function savedListRows(data) {
+  if (!Array.isArray(data)) {
+    return null;
+  }
+  if (data.length === 0) {
+    return [];
+  }
+  if (Array.isArray(data[0]) && data[0].every(isSavedRow)) {
+    return data[0];
+  }
+  return null;
+}
+
+/**
  * Finds the saved list in the page and returns its raw rows.
  * Throws when the page has no such list or when several blocks could be it.
  * @param {string} html
@@ -75,22 +97,19 @@ export function extractSavedRows(html) {
     );
   }
 
-  const candidates = blocks.filter(
-    (block) =>
-      Array.isArray(block.data) &&
-      Array.isArray(block.data[0]) &&
-      block.data[0].every(isSavedRow),
-  );
-  const nonEmpty = candidates.filter((block) => block.data[0].length > 0);
+  const candidates = blocks
+    .map((block) => ({ key: block.key, rows: savedListRows(block.data) }))
+    .filter((candidate) => candidate.rows !== null);
+  const nonEmpty = candidates.filter((candidate) => candidate.rows.length > 0);
 
   if (nonEmpty.length === 1) {
-    return nonEmpty[0].data[0];
+    return nonEmpty[0].rows;
   }
   if (nonEmpty.length > 1) {
-    const keys = nonEmpty.map((block) => block.key).join(', ');
+    const keys = nonEmpty.map((candidate) => candidate.key).join(', ');
     throw new Error(`Several data blocks look like the saved list: ${keys}`);
   }
-  // Every candidate is an empty list. An empty saved list looks like [[]].
+  // Every candidate is an empty list.
   if (candidates.length === 1) {
     return [];
   }
@@ -99,11 +118,11 @@ export function extractSavedRows(html) {
       'No data block looks like the saved list. The page layout may have changed.',
     );
   }
-  const historicalKey = candidates.find((block) => block.key === 'ds:1');
+  const historicalKey = candidates.find((candidate) => candidate.key === 'ds:1');
   if (historicalKey) {
     return [];
   }
-  const keys = candidates.map((block) => block.key).join(', ');
+  const keys = candidates.map((candidate) => candidate.key).join(', ');
   throw new Error(`Several empty data blocks could be the saved list: ${keys}`);
 }
 

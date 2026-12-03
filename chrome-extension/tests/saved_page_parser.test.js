@@ -28,8 +28,9 @@ const SAVED_BLOCK = `
 <script nonce="x">AF_initDataCallback({key: 'ds:1', hash: '9', data:[[["CF_RkBFXOqg","en","ru","Don't let it bother you!","Не берите это в голову!",1791117486795874,null,[1]],["aw2EPE0DLA0","en","ru","excess","избыток",1791117421219284,null,[1]],["I2iAF2mVuzQ","ru","en","кошка","cat",1791240601882368,null,[1]]]], sideChannel: {}});</script>
 `;
 
+// The empty saved list as the real page sent it on 2026-12-03.
 const EMPTY_SAVED_BLOCK = `
-<script nonce="x">AF_initDataCallback({key: 'ds:1', hash: '9', data:[[]], sideChannel: {}});</script>
+<script nonce="x">AF_initDataCallback({key: 'ds:1', hash: '9', data:[], sideChannel: {}});</script>
 `;
 
 const GLOBAL_DATA = `
@@ -72,6 +73,11 @@ test('extractSavedRows finds the saved list by shape, not by key', () => {
 
 test('extractSavedRows returns an empty list for an empty saved list', () => {
   const page = `<html>${OTHER_BLOCKS}${EMPTY_SAVED_BLOCK}</html>`;
+  assert.deepEqual(extractSavedRows(page), []);
+});
+
+test('extractSavedRows also accepts [[]] as an empty saved list', () => {
+  const page = `<html>${OTHER_BLOCKS}${EMPTY_SAVED_BLOCK.replace('data:[]', 'data:[[]]')}</html>`;
   assert.deepEqual(extractSavedRows(page), []);
 });
 
