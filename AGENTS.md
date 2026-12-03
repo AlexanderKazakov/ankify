@@ -26,11 +26,14 @@ Ankify converts vocabulary tables into Anki decks with text-to-speech audio. It 
 **All Python tools must be run through `uv run` to ensure the virtual environment is properly activated.** Never invoke `python`, `pytest`, `ruff`, `pip`, or anything like that without uv.
 
 ```bash
-# Install for development
-uv pip install -e ".[local-mcp,tts-aws,tts-azure,dev]"
+# Install for development: exactly the versions from uv.lock
+uv sync --locked --all-extras
 
-# Sync dependencies from lockfile
-uv sync --all-extras
+# Update uv.lock to newer releases. uv skips releases younger than 7 days, see [tool.uv] in pyproject.toml
+uv lock --upgrade
+
+# Enable the pre-commit hook once per clone. It formats and lints the staged files under src/
+git config core.hooksPath .githooks
 
 # Linting and formatting
 uv run ruff check src/
@@ -43,8 +46,12 @@ uv run pytest
 uv run python -m pytest tests/ --ignore=tests/unit/tts/test_tts_providers.py
 ```
 
-Full TTS provider tests require GStreamer because Azure Speech SDK uses it to
-read compressed MP3 audio during speech-to-text verification.
+The TTS provider test (`tests/unit/tts/test_tts_providers.py`) calls the real TTS
+services and Azure speech-to-text. It takes several minutes. On Linux it requires
+GStreamer, because Azure Speech SDK uses it to read MP3 audio. On macOS the test
+converts MP3 to PCM with `afconvert` and needs no extra install. The Azure Speech
+resource is on the free pricing tier F0, so the test repeats failed calls after a
+wait, see `tests/unit/tts/live_api_retries.py`.
 
 ## Rules
 

@@ -5,7 +5,6 @@ infra/cdk/cdk.out
 infra/cdk/cdk.json
 __pycache__
 /.pytest_cache
-/uv.lock
 /tmp
 .coverage
 htmlcov/

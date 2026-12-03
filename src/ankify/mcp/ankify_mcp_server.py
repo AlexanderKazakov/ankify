@@ -368,7 +368,9 @@ def register_local_only_tools(server: fastmcp.FastMCP) -> None:
                 files=from_extension_itself.text_input_files,
                 file_noun="file",
                 new_count=len(from_extension_itself.new_texts),
-                listing=text_input.format_markdown_list(from_extension_itself.new_texts),
+                listing=text_input.format_markdown_list(
+                    from_extension_itself.new_texts
+                ),
             ),
         ]
         return "\n\n".join(sections)

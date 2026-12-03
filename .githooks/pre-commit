@@ -1,0 +1,38 @@
+#!/bin/sh
+# Formats the staged Python files under src/ with ruff and stages them again.
+# Then runs the ruff linter on them. A lint error stops the commit.
+# GitHub Actions runs the same two checks on src/.
+#
+# Enable this hook once per clone:
+#   git config core.hooksPath .githooks
+
+staged_files=$(git diff --cached --name-only --diff-filter=ACMR -- 'src/*.py')
+if [ -z "$staged_files" ]; then
+    exit 0
+fi
+
+# Split the file list on newlines only.
+IFS='
+'
+
+# Staging a formatted file again would also stage its unstaged changes.
+# So the hook does not touch a file that has unstaged changes.
+for file in $staged_files; do
+    if ! git diff --quiet -- "$file"; then
+        echo "pre-commit: $file has staged and unstaged changes." >&2
+        echo "pre-commit: run 'uv run ruff format src/', stage the file and commit again." >&2
+        exit 1
+    fi
+done
+
+# --no-sync: the hook must not change the virtual environment or uv.lock.
+if ! uv run --no-sync ruff format -- $staged_files; then
+    echo "pre-commit: ruff format failed." >&2
+    exit 1
+fi
+git add -- $staged_files
+
+if ! uv run --no-sync ruff check -- $staged_files; then
+    echo "pre-commit: ruff check found errors. Fix them and commit again." >&2
+    exit 1
+fi

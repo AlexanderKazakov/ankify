@@ -32,8 +32,18 @@ dev = ["pytest", "pytest-asyncio", "pytest-mock", "ruff"]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+# uv ignores every package release that is younger than 7 days.
+# A malicious release is usually found and removed within this time.
+exclude-newer = "7 days"
+
 [tool.ruff]
 line-length = 88
+
+[tool.ruff.lint]
+# These rules were the ruff default until ruff 0.17 enlarged its default rule set.
+# The list is fixed here, so a ruff update does not add new rules by itself.
+select = ["E4", "E7", "E9", "F"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

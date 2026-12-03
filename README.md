@@ -59,8 +59,24 @@ setup is documented in [docs/aws_iam_settings.md](docs/aws_iam_settings.md).
 
 ### Development
 
+Install exactly the versions from `uv.lock`:
+
 ```bash
-uv pip install -e .[local-mcp,tts-aws,tts-azure,dev]
+uv sync --locked --all-extras
+```
+
+Enable the pre-commit hook once per clone. It formats and lints the staged files
+under `src/` with ruff:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Update `uv.lock` to newer releases. uv skips releases younger than 7 days, see
+`[tool.uv]` in `pyproject.toml`:
+
+```bash
+uv lock --upgrade
 ```
 
 #### Tests
@@ -75,9 +91,16 @@ uv run pytest tests/ --ignore=tests/unit/tts/test_tts_providers.py
 ```
 
 The full TTS provider test (`tests/unit/tts/test_tts_providers.py`) generates MP3
-audio and asks Azure Speech-to-Text to transcribe it back. Azure Speech SDK needs
-GStreamer at runtime to read compressed audio such as MP3. Microsoft documents
-this compressed-audio GStreamer setup for Linux and Windows:
+audio and asks Azure Speech-to-Text to transcribe it back. It calls the real
+services and takes several minutes. A failed call is repeated after a wait, see
+`tests/unit/tts/live_api_retries.py`.
+
+On macOS the test converts MP3 to PCM with `afconvert`, a part of macOS. No extra
+install is needed.
+
+On Linux, Azure Speech SDK needs GStreamer at runtime to read compressed audio
+such as MP3. Microsoft documents this compressed-audio GStreamer setup for Linux
+and Windows:
 https://learn.microsoft.com/azure/ai-services/speech-service/how-to-use-codec-compressed-audio-input-streams
 
 Install GStreamer before running those tests on Linux:
@@ -87,10 +110,7 @@ Install GStreamer before running those tests on Linux:
 sudo apt-get install -y libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly
 ```
 
-CI already installs GStreamer before running the full test suite. On macOS,
-Homebrew GStreamer can be installed and still not be visible to Azure Speech SDK
-for compressed MP3 input, so run the full TTS provider test in Linux/CI only,
-TTS tests do not work on Mac for now.
+CI already installs GStreamer before running the full test suite.
 
 Run a single test directory, file, or test:
 ```bash
