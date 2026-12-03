@@ -53,6 +53,13 @@ converts MP3 to PCM with `afconvert` and needs no extra install. The Azure Speec
 resource is on the free pricing tier F0, so the test repeats failed calls after a
 wait, see `tests/unit/tts/live_api_retries.py`.
 
+GitHub Actions has two workflows. `Tests` (`.github/workflows/test.yml`) runs
+format, lint and all tests except the TTS provider test on every push. `TTS
+provider test` (`.github/workflows/tts-provider-test.yml`) starts only when a push
+to `main` changes a path from the `paths` list in that file, once a week, and on a
+manual start. When the TTS code starts to depend on a new file outside `src/ankify/tts/`,
+add that file to the `paths` list.
+
 ## Rules
 
 ### Permissions & Automation

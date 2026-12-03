@@ -110,7 +110,14 @@ Install GStreamer before running those tests on Linux:
 sudo apt-get install -y libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 ```
 
-CI already installs GStreamer before running the full test suite.
+GitHub Actions runs the tests in two workflows:
+
+- `Tests` (`.github/workflows/test.yml`) runs format, lint and all tests except
+  the TTS provider test on every push and pull request.
+- `TTS provider test` (`.github/workflows/tts-provider-test.yml`) installs
+  GStreamer and runs the TTS provider test. It starts when a push to `main`
+  changes a file that the test depends on, once a week, and on a manual start
+  on the GitHub Actions page. The list of these files is in the workflow file.
 
 Run a single test directory, file, or test:
 ```bash
