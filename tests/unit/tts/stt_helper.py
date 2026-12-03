@@ -145,7 +145,9 @@ class AzureSTTHelper:
                 audio_bytes, language_code, azure_access
             ),
             description=f"Azure speech-to-text ({language_code})",
-            retry_on=(AzureSpeechToTextError,),
+            # Azure Speech SDK raises RuntimeError for its own errors.
+            # AzureSpeechToTextError is a RuntimeError too.
+            retry_on=(RuntimeError,),
         )
 
     @staticmethod
@@ -199,8 +201,14 @@ class AzureSTTHelper:
         ended_in_time = session_ended.wait(timeout=_SESSION_END_TIMEOUT_S)
         recognizer.stop_continuous_recognition()
         # The free Azure pricing tier allows 1 concurrent speech-to-text request.
-        # So this request must be closed before the next one starts.
-        speechsdk.Connection.from_recognizer(recognizer).close()
+        # So this request should be closed before the next one starts.
+        try:
+            speechsdk.Connection.from_recognizer(recognizer).close()
+        except RuntimeError:
+            # The SDK sometimes refuses the close with the error
+            # SPXERR_CHANGE_CONNECTION_STATUS_NOT_ALLOWED (1 of 90 calls in
+            # GitHub Actions). The recognized text is complete at this point.
+            pass
 
         if errors:
             raise AzureSpeechToTextError(f"Azure speech-to-text failed: {errors[0]}")
