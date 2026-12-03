@@ -1,5 +1,8 @@
 name: Tests
 
+# Format, lint and all tests except the TTS provider test.
+# The TTS provider test calls the real TTS services. It runs in tts-provider-test.yml.
+
 on:
   push:
     branches: [main]
@@ -13,7 +16,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -33,14 +36,6 @@ jobs:
           version: "0.13.6"
           enable-cache: true
 
-      - name: Install GStreamer (required by Azure Speech SDK for compressed audio)
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends \
-            libgstreamer1.0-0 \
-            gstreamer1.0-plugins-base \
-            gstreamer1.0-plugins-good
-
       - name: Install dependencies
         run: uv sync --locked --extra tts-edge --extra tts-aws --extra tts-azure --extra dev
 
@@ -50,14 +45,5 @@ jobs:
       - name: Lint
         run: uv run --no-sync ruff check src/
 
-      - name: Tests without API keys
-        if: github.ref != 'refs/heads/main'
-        run: uv run --no-sync pytest
-
-      - name: Tests with API keys
-        if: github.ref == 'refs/heads/main'
-        env:
-          ANKIFY__PROVIDERS__AZURE__SUBSCRIPTION_KEY: ${{ secrets.ANKIFY__PROVIDERS__AZURE__SUBSCRIPTION_KEY }}
-          ANKIFY__PROVIDERS__AWS__ACCESS_KEY_ID: ${{ secrets.ANKIFY__PROVIDERS__AWS__ACCESS_KEY_ID }}
-          ANKIFY__PROVIDERS__AWS__SECRET_ACCESS_KEY: ${{ secrets.ANKIFY__PROVIDERS__AWS__SECRET_ACCESS_KEY }}
-        run: uv run --no-sync pytest
+      - name: Tests
+        run: uv run --no-sync pytest tests/ --ignore=tests/unit/tts/test_tts_providers.py
