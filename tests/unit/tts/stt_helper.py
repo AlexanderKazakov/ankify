@@ -123,8 +123,7 @@ class AzureSTTHelper:
             "Install GStreamer before running tests/unit/tts/test_tts_providers.py.\n\n"
             "Linux install command:\n"
             "  sudo apt-get install -y libgstreamer1.0-0 "
-            "gstreamer1.0-plugins-base gstreamer1.0-plugins-good "
-            "gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly\n\n"
+            "gstreamer1.0-plugins-base gstreamer1.0-plugins-good\n\n"
             f"Original Azure SDK error: {support_error}",
             pytrace=False,
         )

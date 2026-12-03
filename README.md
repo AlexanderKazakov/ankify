@@ -107,7 +107,7 @@ Install GStreamer before running those tests on Linux:
 
 ```bash
 # Ubuntu/Debian
-sudo apt-get install -y libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly
+sudo apt-get install -y libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 ```
 
 CI already installs GStreamer before running the full test suite.
