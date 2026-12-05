@@ -25,7 +25,7 @@ The tools `get_new_input_from_Chrome_extension` and `import_deck_into_Anki_deskt
 - **No API keys needed locally**: the local server uses free Edge TTS. Azure and AWS Polly are optional.
 - **Many languages**: text-to-speech with Edge TTS, Azure and AWS Polly.
 - **Any MCP client**: run the server locally, or deploy it to AWS Lambda.
-- **Agent Skill**: `src/ankify/resources/skills/anki-vocabulary-builder/` - a standard `SKILL.md`-format folder. It is exposed by the MCP server as a resource (`skill://anki-vocabulary-builder/SKILL.md`) and can also be copied directly into your agent's skills.
+- **Agent Skill**: `src/ankify/resources/skills/anki-vocabulary-builder/` - a standard `SKILL.md`-format folder. The MCP server returns it through the tool `read_vocabulary_builder_skill`. The folder can also be copied directly into your agent's skills.
 - **Deck files**: the local server writes the `.apkg` files to `~/Downloads/ankify`.
 
 If the deck name is equal to the name of an existing deck in your Anki, it will be loaded directly into the existing deck. Clarification of possible note types: see [docs/Anki_note_types.md](docs/Anki_note_types.md). On the order of new cards, see [docs/Anki_new_card_order.md](docs/Anki_new_card_order.md).
@@ -159,15 +159,10 @@ Add to your MCP client (Claude Desktop, Cursor, etc.) configuration:
 
 Deploy to AWS Lambda for hosted MCP access. See [infra/README.md](infra/README.md) for instructions.
 
-### Tools & Resources
+### Tools
 
-**Resource:**
-
-- `skill://anki-vocabulary-builder/SKILL.md` - the packaged Ankify skill, exposed through FastMCP's skill provider. The AI client reads and follows it to build the vocabulary table (it can also be copied and used as a normal `SKILL.md` skill).
-
-**Tools:**
-
-- `convert_TSV_to_Anki_deck` - convert a TSV vocabulary table to an `.apkg` file with TTS audio. The AI client should read the skill resource before calling this tool.
+- `read_vocabulary_builder_skill` - returns the packaged Ankify skill. The AI client reads and follows it to build the vocabulary table. A call without arguments returns `SKILL.md`. A call with `reference_files` returns only the listed reference files, for example the file of one note type and the files of two languages.
+- `convert_TSV_to_Anki_deck` - convert a TSV vocabulary table to an `.apkg` file with TTS audio. The AI client should read the skill with `read_vocabulary_builder_skill` before calling this tool.
 - `import_deck_into_Anki_desktop` - local server only. Imports the `.apkg` file into the Anki desktop app and syncs it to AnkiWeb, see below.
 - `get_new_input_from_Chrome_extension` - local server only. Returns what the Chrome extension collected since the last call: the phrases you saved in Google Translate as a Markdown table, and the texts you added in the extension as a list. It needs the Chrome extension below.
 

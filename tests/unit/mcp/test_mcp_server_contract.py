@@ -1,10 +1,13 @@
 import json
 import importlib
+import re
 from pathlib import Path
 
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+
+from ankify.mcp import skill_tool as skill_tool_module
 
 
 @pytest.fixture
@@ -15,57 +18,103 @@ def mcp_server(monkeypatch):
     return importlib.import_module("ankify.mcp.ankify_mcp_server")
 
 
-def _resource_text(result) -> str:
-    content = result[0]
-    if hasattr(content, "text"):
-        return content.text
-    return str(content)
+RUSSIAN_INSTRUCTIONS = "references/language-specific-instructions/Russian.md"
+BASIC_NOTE_TYPE = "references/note-type-basic.md"
+
+
+def _only_text_of(result) -> str:
+    """The text of a tool result that must carry its text exactly once."""
+    assert result.structured_content is None
+    assert len(result.content) == 1
+    return result.content[0].text
 
 
 @pytest.mark.asyncio
-async def test_packaged_skill_resources_are_readable(mcp_server):
-    russian_instructions_uri = (
-        "skill://anki-vocabulary-builder/references/"
-        "language-specific-instructions/Russian.md"
-    )
-
+async def test_skill_tool_without_arguments_returns_only_the_main_file(mcp_server):
     async with Client(mcp_server.mcp) as client:
-        resources = await client.list_resources()
-        skill_result = await client.read_resource(
-            "skill://anki-vocabulary-builder/SKILL.md"
-        )
-        manifest_result = await client.read_resource(
-            "skill://anki-vocabulary-builder/_manifest"
-        )
-        russian_result = await client.read_resource(russian_instructions_uri)
+        result = await client.call_tool("read_vocabulary_builder_skill", {})
 
-    resource_uris = {str(resource.uri) for resource in resources}
-
-    assert "skill://anki-vocabulary-builder/SKILL.md" in resource_uris
-    assert "skill://anki-vocabulary-builder/_manifest" in resource_uris
-    assert russian_instructions_uri not in resource_uris
-
-    skill_text = _resource_text(skill_result)
-    assert "# Anki Vocabulary Builder" in skill_text
-    assert "convert_TSV_to_Anki_deck" in skill_text
-
-    manifest = json.loads(_resource_text(manifest_result))
-    manifest_paths = {file["path"] for file in manifest["files"]}
-    assert "references/all-supported-languages.md" in manifest_paths
-    assert "references/language-specific-instructions/Russian.md" in manifest_paths
-
-    russian_text = _resource_text(russian_result)
-    assert 'never replace the letter "ё" with "е"' in russian_text
+    text = _only_text_of(result)
+    assert text.startswith('<file path="SKILL.md">\n')
+    assert text.count("<file path=") == 1
+    assert "# Anki Vocabulary Builder" in text
+    assert "convert_TSV_to_Anki_deck" in text
+    # The text of the reference files is not part of the main file.
+    assert 'never replace the letter "ё" with "е"' not in text
 
 
 @pytest.mark.asyncio
-async def test_public_tool_is_registered(mcp_server):
+async def test_skill_tool_returns_only_the_requested_reference_files(mcp_server):
+    async with Client(mcp_server.mcp) as client:
+        result = await client.call_tool(
+            "read_vocabulary_builder_skill",
+            {"reference_files": [RUSSIAN_INSTRUCTIONS, BASIC_NOTE_TYPE]},
+        )
+
+    text = _only_text_of(result)
+    assert re.findall(r'<file path="([^"]+)">', text) == [
+        RUSSIAN_INSTRUCTIONS,
+        BASIC_NOTE_TYPE,
+    ]
+    assert 'never replace the letter "ё" with "е"' in text
+    assert "# Anki Vocabulary Builder" not in text
+
+
+@pytest.mark.asyncio
+async def test_skill_tool_lists_the_reference_files_as_allowed_values(mcp_server):
     async with Client(mcp_server.mcp) as client:
         tools = await client.list_tools()
 
-    tool_names = {tool.name for tool in tools}
+    skill_tool = next(
+        tool for tool in tools if tool.name == "read_vocabulary_builder_skill"
+    )
+    parameter = skill_tool.inputSchema["properties"]["reference_files"]
 
-    assert "convert_TSV_to_Anki_deck" in tool_names
+    assert parameter["items"]["enum"] == skill_tool_module.reference_file_paths()
+    # SKILL.md has exactly one way to be read: the call without arguments.
+    assert "SKILL.md" not in parameter["items"]["enum"]
+    assert "reference_files" not in skill_tool.inputSchema.get("required", [])
+    assert skill_tool.annotations.readOnlyHint is True
+    assert skill_tool.outputSchema is None
+
+
+@pytest.mark.asyncio
+async def test_skill_tool_rejects_a_file_outside_the_allowed_values(mcp_server):
+    async with Client(mcp_server.mcp) as client:
+        for path in ["SKILL.md", "references/../SKILL.md", "references/missing.md"]:
+            with pytest.raises(ToolError):
+                await client.call_tool(
+                    "read_vocabulary_builder_skill", {"reference_files": [path]}
+                )
+
+
+@pytest.mark.asyncio
+async def test_skill_is_not_exposed_as_a_resource(mcp_server):
+    async with Client(mcp_server.mcp) as client:
+        resources = await client.list_resources()
+        resource_templates = await client.list_resource_templates()
+
+    assert resources == []
+    assert resource_templates == []
+
+
+@pytest.mark.asyncio
+async def test_public_tools_are_registered_and_point_to_the_skill_tool(mcp_server):
+    async with Client(mcp_server.mcp) as client:
+        tools = await client.list_tools()
+        instructions = client.initialize_result.instructions
+
+    tools_by_name = {tool.name: tool for tool in tools}
+
+    assert set(tools_by_name) == {
+        "read_vocabulary_builder_skill",
+        "convert_TSV_to_Anki_deck",
+    }
+    assert (
+        "read_vocabulary_builder_skill"
+        in tools_by_name["convert_TSV_to_Anki_deck"].description
+    )
+    assert "read_vocabulary_builder_skill" in instructions
 
 
 @pytest.mark.asyncio
@@ -258,7 +307,10 @@ async def test_extension_input_tool_returns_new_items_once(local_server):
         first = await client.call_tool("get_new_input_from_Chrome_extension", {})
         second = await client.call_tool("get_new_input_from_Chrome_extension", {})
 
-    assert "get_new_input_from_Chrome_extension" in {tool.name for tool in tools}
+    extension_input_tool = next(
+        tool for tool in tools if tool.name == "get_new_input_from_Chrome_extension"
+    )
+    assert "read_vocabulary_builder_skill" in extension_input_tool.description
     assert first.data.splitlines() == [
         "Google Translate saved phrases: 2 in 1 snapshot file, 2 of them new, "
         "listed below oldest first.",

@@ -5,7 +5,6 @@ import re
 import sys
 import fastmcp
 
-from contextlib import ExitStack
 from importlib import resources
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,7 +13,6 @@ from urllib.request import url2pathname
 from uuid import uuid4
 from pydantic import Field
 from dotenv import load_dotenv
-from fastmcp.server.providers.skills import SkillProvider
 from mcp.types import Icon
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -26,6 +24,7 @@ from ankify import (
     text_input,
 )
 from ankify.anki.anki_deck_creator import AnkiDeckCreator
+from ankify.mcp.skill_tool import SKILL_TOOL_NAME, register_skill_tool
 from ankify.settings import (
     AWSProviderAccess,
     AzureProviderAccess,
@@ -89,27 +88,15 @@ mcp = fastmcp.FastMCP(
     name="Ankify",
     instructions=(
         "Create Anki decks with TTS speech from arbitrary input. "
-        "This server publishes its workflow instructions as MCP resources under the "
-        "skill:// URI scheme. Always fetch them via your MCP resource-reading tool "
-        "against server ankify - they are not local files and are not local skills."
+        f"Before any work with vocabulary or Anki, call the tool {SKILL_TOOL_NAME} "
+        "of this server and follow the instructions it returns. That tool is the "
+        "only way to read them - they are not local files and are not local skills."
     ),
     # website_url="https://github.com/AlexanderKazakov/ankify",
     icons=[_server_icon()],
 )
 
-_resource_files = ExitStack()
-_ankify_skill_path = _resource_files.enter_context(
-    # Installed package resources are not guaranteed to already be filesystem paths.
-    resources.as_file(
-        resources.files("ankify.resources").joinpath(
-            "skills",
-            "anki-vocabulary-builder",
-        )
-    )
-)
-mcp.add_provider(
-    SkillProvider(_ankify_skill_path, supporting_files="template"),
-)
+register_skill_tool(mcp)
 
 load_dotenv()
 
@@ -239,12 +226,11 @@ def convert_TSV_to_Anki_deck(
     """
     Creates Anki deck (.apkg) from TSV vocabulary (string).
 
-    IMPORTANT: Before calling this tool, read and follow the MCP resource
-    skill://anki-vocabulary-builder/SKILL.md exposed by this same server (ankify).
-    Fetch it via your MCP resource-reading tool (e.g. ReadMcpResourceTool with
-    server="ankify"). It is NOT a file on disk - do not search the filesystem,
-    and do not confuse it with local or built-in skills.
-    DO NOT call the tool until you have read it.
+    IMPORTANT: Before calling this tool, call the tool read_vocabulary_builder_skill
+    of this same server (ankify) and follow the instructions it returns. They are
+    NOT files on disk - do not search the filesystem, and do not confuse them with
+    local or built-in skills.
+    DO NOT call this tool until you have read them.
 
     Important:
     - `tsv_vocabulary` - it supports only correctly formatted TSV strings!
@@ -329,8 +315,9 @@ def register_local_only_tools(server: fastmcp.FastMCP) -> None:
         Google translation in each row is a hint, not the final card text. The added
         texts come as a free-form text, with or without translation.
 
-        IMPORTANT: Before using the result, read and follow the MCP resource
-        skill://anki-vocabulary-builder/SKILL.md exposed by this same server (ankify).
+        IMPORTANT: Before using the result, call the tool
+        read_vocabulary_builder_skill of this same server (ankify) and follow the
+        instructions it returns.
 
         Every returned item is marked as returned in the same call. Calling the
         tool again in the same conversation returns nothing new. Keep the returned

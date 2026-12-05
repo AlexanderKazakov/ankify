@@ -68,7 +68,7 @@ Note that the user input may contain orthographical mistakes, or incorrect/not f
 
 Separate synonyms with commas. Separate different translations of the same word with semicolons. If a word has a few substantially different meanings, consider splitting it into a few rows with some common collocations.
 
-For some languages, we have specific instructions to further improve the quality of vocabulary. You must check `references/language-specific-instructions` directory for both languages you are going to use and strictly follow the instructions from there.
+For some languages, we have specific instructions to further improve the quality of vocabulary. Each of these languages has its own file, named `references/language-specific-instructions/<Language>.md`, for example `references/language-specific-instructions/German.md`. You must read the files for both languages you are going to use and strictly follow the instructions from there. A language without such a file has no specific instructions.
 
 ## Vocabulary table creation
 
@@ -87,7 +87,7 @@ If these values are not clear from the context, just ask the user to confirm, do
 
 The language is specified naturally (in English), like `English`, `Russian`, `German`, etc. See `references/all-supported-languages.md` for the full list of supported languages.
 
-Do not forget to check `references/language-specific-instructions` directory for language-specific instructions.
+Do not forget to read the language-specific instructions for both languages (`references/language-specific-instructions/<Language>.md`).
 
 ### Note types
 
