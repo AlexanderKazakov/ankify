@@ -67,9 +67,7 @@ add that file to the `paths` list.
 
 - **Python, pip, tests, etc. execution:** Always through `uv run` or `uv pip`. Do not invoke `python`, `pip`, `pytest`, `ruff` directly.
 - **File operations:** Avoid destructive shell commands (`rm`, `mv`, `rmdir`, `chmod`, `chown`). Use the `Edit` / `Write` tools for file content changes.
-- **Git:** Read-only. No commits, pushes, checkouts, merges, rebases, or any state-changing operations.
-- **AWS/CDK:** Read-only. Inspect with `aws ... list-*`, `aws ... get-*`, `aws ... describe-*`, etc. Use `cdk synth` and `cdk diff` for validation. No `cdk deploy`, no S3 writes, no Lambda updates, etc.
-- **Docker:** Build and inspect only. No `docker run`, `docker push`, or container/image management.
+- **Git:** Follow the instructions. By default, do not commit or push. When asked, you can do whatever you need to accomplish the task, except really desctructive irreversible operations, of course.
 
 ### Environment Variables
 
