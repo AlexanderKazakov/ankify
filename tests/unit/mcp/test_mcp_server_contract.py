@@ -11,10 +11,9 @@ from ankify.mcp import skill_tool as skill_tool_module
 
 
 @pytest.fixture
-def mcp_server(monkeypatch):
-    # Import the server as it runs in Lambda, so that the tests never touch the
-    # developer's own folders.
-    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "pytest")
+def mcp_server():
+    # The tools of this server that read or write the developer's own folders are
+    # tested through the `local_server` fixture, which redirects those folders.
     return importlib.import_module("ankify.mcp.ankify_mcp_server")
 
 
@@ -99,7 +98,7 @@ async def test_skill_is_not_exposed_as_a_resource(mcp_server):
 
 
 @pytest.mark.asyncio
-async def test_public_tools_are_registered_and_point_to_the_skill_tool(mcp_server):
+async def test_all_tools_are_registered_and_point_to_the_skill_tool(mcp_server):
     async with Client(mcp_server.mcp) as client:
         tools = await client.list_tools()
         instructions = client.initialize_result.instructions
@@ -109,6 +108,8 @@ async def test_public_tools_are_registered_and_point_to_the_skill_tool(mcp_serve
     assert set(tools_by_name) == {
         "read_vocabulary_builder_skill",
         "convert_TSV_to_Anki_deck",
+        "get_new_input_from_Chrome_extension",
+        "import_deck_into_Anki_desktop",
     }
     assert (
         "read_vocabulary_builder_skill"
@@ -118,7 +119,7 @@ async def test_public_tools_are_registered_and_point_to_the_skill_tool(mcp_serve
 
 
 @pytest.mark.asyncio
-async def test_convert_tool_returns_uploaded_deck_uri(
+async def test_convert_tool_returns_the_deck_file_uri(
     mcp_server, monkeypatch, tmp_path
 ):
     captured_vocab_count = 0
@@ -145,18 +146,9 @@ async def test_convert_tool_returns_uploaded_deck_uri(
         assert decks_directory == tmp_path
         return tmp_path / "deck.apkg"
 
-    def fake_upload_to_s3_if_lambda(local_path: Path) -> str:
-        assert local_path == tmp_path / "deck.apkg"
-        return "file:///tmp/deck.apkg"
-
     monkeypatch.setattr(mcp_server, "decks_directory", tmp_path)
     monkeypatch.setattr(mcp_server, "synthesize_audio", fake_synthesize_audio)
     monkeypatch.setattr(mcp_server, "package_anki_deck", fake_package_anki_deck)
-    monkeypatch.setattr(
-        mcp_server,
-        "_upload_to_s3_if_lambda",
-        fake_upload_to_s3_if_lambda,
-    )
 
     async with Client(mcp_server.mcp) as client:
         result = await client.call_tool(
@@ -168,17 +160,16 @@ async def test_convert_tool_returns_uploaded_deck_uri(
             },
         )
 
-    assert result.data == "file:///tmp/deck.apkg"
+    assert result.data == (tmp_path / "deck.apkg").resolve().as_uri()
     assert captured_vocab_count == 1
     assert captured_deck_name == "Contract Test Deck"
     assert captured_note_type == "basic"
 
 
-def test_decks_go_to_downloads_locally_and_to_tmp_in_lambda(mcp_server):
-    assert mcp_server._decks_directory(running_in_lambda=False) == (
+def test_decks_go_to_the_downloads_folder(mcp_server):
+    assert mcp_server.decks_directory == (
         Path("~/Downloads/ankify").expanduser().resolve()
     )
-    assert mcp_server._decks_directory(running_in_lambda=True) == Path("/tmp/ankify")
 
 
 def test_package_anki_deck_creates_the_decks_directory(
@@ -200,18 +191,6 @@ def test_package_anki_deck_creates_the_decks_directory(
     assert output_file.name.startswith("My_Deck-")
     assert output_file.suffix == ".apkg"
     assert output_file.read_bytes() == b"apkg"
-
-
-@pytest.mark.asyncio
-async def test_local_only_tool_is_not_registered_in_lambda(mcp_server):
-    # The fixture sets AWS_LAMBDA_FUNCTION_NAME before the server module is imported.
-    async with Client(mcp_server.mcp) as client:
-        tools = await client.list_tools()
-
-    tool_names = {tool.name for tool in tools}
-
-    assert "get_new_input_from_Chrome_extension" not in tool_names
-    assert "import_deck_into_Anki_desktop" not in tool_names
 
 
 @pytest.fixture

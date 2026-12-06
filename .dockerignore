@@ -1,6 +1,3 @@
-# CDK build artifacts
-**/cdk.out
-
 # Virtual environments
 .venv
 **/.venv

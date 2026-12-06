@@ -201,11 +201,6 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-aws = [
-    { name = "azure-cognitiveservices-speech" },
-    { name = "boto3" },
-    { name = "uvicorn" },
-]
 dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -227,10 +222,8 @@ tts-edge = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ankify", extras = ["tts-azure"], marker = "extra == 'aws'" },
     { name = "ankify", extras = ["tts-edge"], marker = "extra == 'local-mcp'" },
     { name = "azure-cognitiveservices-speech", marker = "extra == 'tts-azure'" },
-    { name = "boto3", marker = "extra == 'aws'" },
     { name = "boto3", marker = "extra == 'tts-aws'" },
     { name = "edge-tts", marker = "extra == 'tts-edge'" },
     { name = "fastmcp", specifier = ">=3.0.0,<4" },
@@ -242,9 +235,8 @@ requires-dist = [
     { name = "python-dotenv" },
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "tenacity" },
-    { name = "uvicorn", marker = "extra == 'aws'" },
 ]
-provides-extras = ["tts-azure", "tts-aws", "tts-edge", "aws", "local-mcp", "dev"]
+provides-extras = ["tts-azure", "tts-aws", "tts-edge", "local-mcp", "dev"]
 
 [[package]]
 name = "annotated-types"

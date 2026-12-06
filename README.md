@@ -18,15 +18,15 @@ Ankify is an MCP server for AI clients such as Claude Desktop and Cursor. It com
 3. **Make the deck.** The AI client calls `convert_TSV_to_Anki_deck`. The tool adds text-to-speech audio and packs everything into an Anki `.apkg` file.
 4. **Import.** The AI client calls `import_deck_into_Anki_desktop`. The tool imports the deck into your Anki desktop app and syncs it to AnkiWeb. You click nothing.
 
-The tools `get_new_input_from_Chrome_extension` and `import_deck_into_Anki_desktop` work on the local server only. The automatic import needs macOS, see [Automatic import into Anki (macOS)](#automatic-import-into-anki-macos). On other systems you open the `.apkg` file in Anki yourself.
+The automatic import needs macOS, see [Automatic import into Anki (macOS)](#automatic-import-into-anki-macos). On other systems you open the `.apkg` file in Anki yourself.
 
 ## Features
 
-- **No API keys needed locally**: the local server uses free Edge TTS. Azure and AWS Polly are optional.
+- **No API keys needed**: the server uses free Edge TTS. Azure and AWS Polly are optional.
 - **Many languages**: text-to-speech with Edge TTS, Azure and AWS Polly.
-- **Any MCP client**: run the server locally, or deploy it to AWS Lambda.
+- **Local MCP server**: it runs on your computer and works with every MCP client that can start a local server, for example Claude Desktop and Cursor.
 - **Agent Skill**: `src/ankify/resources/skills/anki-vocabulary-builder/` - a standard `SKILL.md`-format folder. The MCP server returns it through the tool `read_vocabulary_builder_skill`. The folder can also be copied directly into your agent's skills.
-- **Deck files**: the local server writes the `.apkg` files to `~/Downloads/ankify`.
+- **Deck files**: the server writes the `.apkg` files to `~/Downloads/ankify`.
 
 If the deck name is equal to the name of an existing deck in your Anki, it will be loaded directly into the existing deck. Clarification of possible note types: see [docs/Anki_note_types.md](docs/Anki_note_types.md). On the order of new cards, see [docs/Anki_new_card_order.md](docs/Anki_new_card_order.md).
 
@@ -51,11 +51,6 @@ To also enable Azure and AWS Polly TTS providers (require API keys), add their e
 ```bash
 uv pip install -e .[local-mcp,tts-azure,tts-aws]
 ```
-
-### AWS Lambda Deployment
-
-See [infra/README.md](infra/README.md) for deployment instructions. The AWS IAM
-setup is documented in [docs/aws_iam_settings.md](docs/aws_iam_settings.md).
 
 ### Development
 
@@ -155,16 +150,12 @@ Add to your MCP client (Claude Desktop, Cursor, etc.) configuration:
 }
 ```
 
-### AWS Deployment (HTTP)
-
-Deploy to AWS Lambda for hosted MCP access. See [infra/README.md](infra/README.md) for instructions.
-
 ### Tools
 
 - `read_vocabulary_builder_skill` - returns the packaged Ankify skill. The AI client reads and follows it to build the vocabulary table. A call without arguments returns `SKILL.md`. A call with `reference_files` returns only the listed reference files, for example the file of one note type and the files of two languages.
 - `convert_TSV_to_Anki_deck` - convert a TSV vocabulary table to an `.apkg` file with TTS audio. The AI client should read the skill with `read_vocabulary_builder_skill` before calling this tool.
-- `import_deck_into_Anki_desktop` - local server only. Imports the `.apkg` file into the Anki desktop app and syncs it to AnkiWeb, see below.
-- `get_new_input_from_Chrome_extension` - local server only. Returns what the Chrome extension collected since the last call: the phrases you saved in Google Translate as a Markdown table, and the texts you added in the extension as a list. It needs the Chrome extension below.
+- `import_deck_into_Anki_desktop` - imports the `.apkg` file into the Anki desktop app and syncs it to AnkiWeb, see below.
+- `get_new_input_from_Chrome_extension` - returns what the Chrome extension collected since the last call: the phrases you saved in Google Translate as a Markdown table, and the texts you added in the extension as a list. It needs the Chrome extension below.
 
 ### Chrome extension: your own texts and Google Translate saved phrases
 
@@ -195,8 +186,8 @@ changes it.
 
 ### Automatic import into Anki (macOS)
 
-On the local server, the AI client calls `import_deck_into_Anki_desktop` with the
-file from `convert_TSV_to_Anki_deck`. That tool imports the deck into the Anki
+The AI client calls `import_deck_into_Anki_desktop` with the file from
+`convert_TSV_to_Anki_deck`. That tool imports the deck into the Anki
 desktop app and syncs it to AnkiWeb, so the cards are on your phone a few seconds
 later. You do not open Anki and you do not click anything. Requirements:
 
@@ -252,6 +243,8 @@ uv pip install -e .[tts-edge]
 ## Environment Variables
 
 Provider credentials can be set via environment variables or `.env` file, see `.env.example`.
+
+The AWS user for AWS Polly needs one IAM permission, see [docs/aws_iam_settings.md](docs/aws_iam_settings.md).
 
 ## License
 

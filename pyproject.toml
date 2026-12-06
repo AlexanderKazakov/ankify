@@ -21,8 +21,6 @@ dependencies = [
 tts-azure = ["azure-cognitiveservices-speech"]
 tts-aws = ["boto3"]
 tts-edge = ["edge-tts"]
-# AWS Lambda Web Adapter MCP Deployment
-aws = ["ankify[tts-azure]","boto3","uvicorn"]
 # Local MCP with free edge-tts
 local-mcp = ["ankify[tts-edge]"]
 # Development tools

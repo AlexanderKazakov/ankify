@@ -3,15 +3,15 @@
 
 ## Project Overview
 
-Ankify converts vocabulary tables into Anki decks with text-to-speech audio. It runs as an MCP server (local stdio and HTTP on AWS) that exposes the deck-building tool and a tool that returns the vocabulary-builder skill. The AI client builds the vocabulary table by following the skill, then calls the tool. The local server also exposes a tool that returns the input collected by the Chrome extension: the phrases the app user saved in Google Translate, and the texts the app user added in the extension.
+Ankify converts vocabulary tables into Anki decks with text-to-speech audio. It runs as a local MCP server (stdio) that exposes the deck-building tool and a tool that returns the vocabulary-builder skill. The AI client builds the vocabulary table by following the skill, then calls the tool. The server also exposes a tool that returns the input collected by the Chrome extension: the phrases the app user saved in Google Translate, and the texts the app user added in the extension.
 
-**Data flow:** Vocabulary Table (TSV, built by the AI client following the skill) → TTS → Audio Files → Anki Deck (.apkg) → `import_deck_into_Anki_desktop` tool (local server, macOS): import into the Anki desktop app → sync to AnkiWeb
+**Data flow:** Vocabulary Table (TSV, built by the AI client following the skill) → TTS → Audio Files → Anki Deck (.apkg) → `import_deck_into_Anki_desktop` tool (macOS): import into the Anki desktop app → sync to AnkiWeb
 
-**Chrome extension input flow:** Google Translate: the extension reads translate.google.com/saved → `~/Downloads/ankify/google-translate-<id>.json`. Own texts: the app user adds text in the extension popup or through its right-click menu → `~/Downloads/ankify/text-input-<id>.json`. Both → `get_new_input_from_Chrome_extension` tool (local server only) → Markdown table and numbered list for the AI client
+**Chrome extension input flow:** Google Translate: the extension reads translate.google.com/saved → `~/Downloads/ankify/google-translate-<id>.json`. Own texts: the app user adds text in the extension popup or through its right-click menu → `~/Downloads/ankify/text-input-<id>.json`. Both → `get_new_input_from_Chrome_extension` tool → Markdown table and numbered list for the AI client
 
 ### Components
 
-- **MCP Server** (`src/ankify/mcp/`) - FastMCP server exposing `convert_TSV_to_Anki_deck`, the local-only `get_new_input_from_Chrome_extension` and `import_deck_into_Anki_desktop`, and `read_vocabulary_builder_skill`. No resources, no prompts, no Jinja templating. The local server writes the finished deck files to `~/Downloads/ankify`, where everything can be deleted at any time. The Lambda server writes them to `/tmp/ankify` and uploads them to S3. The server state (processed phrases, Anki log) lives in `~/ankify`.
+- **MCP Server** (`src/ankify/mcp/`) - FastMCP server exposing `convert_TSV_to_Anki_deck`, `get_new_input_from_Chrome_extension`, `import_deck_into_Anki_desktop` and `read_vocabulary_builder_skill`. No resources, no prompts, no Jinja templating. The server writes the finished deck files to `~/Downloads/ankify`, where everything can be deleted at any time. The server state (processed phrases, Anki log) lives in `~/ankify`.
 - **Skill tool** (`src/ankify/mcp/skill_tool.py`, tool `read_vocabulary_builder_skill`) - returns the vocabulary-builder skill from `src/ankify/resources/skills/anki-vocabulary-builder/`. A call without arguments returns `SKILL.md`. A call with `reference_files` returns only the listed files from `references/`. The allowed values of `reference_files` are built from that folder at server start, so a new reference file needs no code change. The skill is a tool and not an MCP resource, because the model can call a tool by itself in every MCP client.
 - **Google Translate saved phrases** (`src/ankify/google_translate_saved.py`) - reads the `google-translate-*.json` snapshot files written by the Chrome extension, merges them, and tracks the phrases already returned in `~/ankify/processed_saved_phrases.json`. Paths are hardcoded on purpose.
 - **Text input** (`src/ankify/text_input.py`) - reads the `text-input-*.json` files written by the Chrome extension, merges them, and tracks the texts already returned in `~/ankify/processed_text_input.json`. The folder both readers use is defined once in `src/ankify/chrome_extension_files.py`.
@@ -20,7 +20,6 @@ Ankify converts vocabulary tables into Anki decks with text-to-speech audio. It 
 - **TTS** (`src/ankify/tts/`) - `TTSManager` orchestrating Azure, AWS Polly, and Edge TTS providers
 - **Anki** (`src/ankify/anki/`) - Deck creation with `genanki`
 - **Settings** (`src/ankify/settings.py`) - Pydantic configuration
-- **Deployment** (`infra/`) - CDK infrastructure as code for AWS deployment
 
 ## Development Commands
 

@@ -2,7 +2,6 @@ import base64
 import logging
 import os
 import re
-import sys
 import fastmcp
 
 from importlib import resources
@@ -14,8 +13,6 @@ from uuid import uuid4
 from pydantic import Field
 from dotenv import load_dotenv
 from mcp.types import Icon
-from starlette.requests import Request
-from starlette.responses import JSONResponse
 
 from ankify import (
     anki_desktop,
@@ -37,33 +34,17 @@ from ankify.tts.tts_manager import TTSManager
 from ankify.vocab_entry import VocabEntry
 
 
-def _configure_logging_for_runtime(
-    level: str | int = "INFO",
-    logger: logging.Logger | None = None,
-) -> None:
-    # Rich terminal formatting is helpful locally but noisy in Lambda CloudWatch logs.
-    fastmcp.settings.enable_rich_logging = not bool(
-        os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
-    )
-    fastmcp.utilities.logging.configure_logging(level=level, logger=logger)
-
-
 logger = fastmcp.utilities.logging.get_logger(__name__)
 
 # Configure the 'ankify' logger to use FastMCP's logging infrastructure
 # so that logs from imported modules (tts_manager, anki_deck_creator, etc.) are visible
-# fastmcp.utilities.logging.configure_logging(
-#     level="INFO",
-#     logger=logging.getLogger("ankify"),
-# )
-
-_configure_logging_for_runtime(
+fastmcp.utilities.logging.configure_logging(
     level="INFO",
     logger=logging.getLogger("ankify"),
 )
 
 # Also apply to the main fastmcp logger
-_configure_logging_for_runtime(
+fastmcp.utilities.logging.configure_logging(
     level="INFO",
     logger=logging.getLogger("fastmcp"),
 )
@@ -100,82 +81,15 @@ register_skill_tool(mcp)
 
 load_dotenv()
 
-running_in_lambda = bool(os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
+# Where the finished .apkg files are written: next to the files of the Chrome
+# extension. Everything in that folder is for the app user and can be deleted at
+# any time. The server state stays in ~/ankify. The folder is created by the first
+# deck, not at server start, because macOS asks the app user for permission on the
+# first access to the Downloads folder.
+decks_directory = Path("~/Downloads/ankify").expanduser().resolve()
 
 
-def _decks_directory(running_in_lambda: bool) -> Path:
-    """Where the finished .apkg files are written.
-
-    In Lambda only /tmp is writable, and the deck is uploaded to S3 from there.
-    Locally the decks go to ~/Downloads/ankify, next to the snapshot files of the
-    Chrome extension. Everything in that folder is for the app user and can be
-    deleted at any time. The server state stays in ~/ankify. The folder is created
-    by the first deck, not at server start, because macOS asks the app user for
-    permission on the first access to the Downloads folder.
-    """
-    if running_in_lambda:
-        return Path("/tmp/ankify")
-    return Path("~/Downloads/ankify").expanduser().resolve()
-
-
-decks_directory = _decks_directory(running_in_lambda)
-
-
-def _upload_to_s3_if_lambda(local_path: Path) -> str:
-    """Upload file to S3 if running in Lambda, otherwise return local file URI."""
-    bucket = os.environ.get("ANKIFY_S3_BUCKET")
-    if not bucket:
-        return local_path.resolve().as_uri()
-
-    import boto3
-
-    region_name = os.environ.get("AWS_REGION", "eu-central-1")
-    s3_client = boto3.client(
-        "s3",
-        # Important for presigned URLs to work
-        # https://repost.aws/questions/QUbQp5wlMXTMOEdu8SZWzC7w/s3-presigned-url-doesn-t-work-from-newly-created-buckets
-        region_name=region_name,
-        endpoint_url=f"https://s3.{region_name}.amazonaws.com",
-    )
-    s3_key = f"decks/{local_path.name}"
-
-    s3_client.upload_file(
-        str(local_path),
-        bucket,
-        s3_key,
-        ExtraArgs={"ContentType": "application/octet-stream"},
-    )
-
-    expiry = int(os.environ.get("ANKIFY_PRESIGNED_URL_EXPIRY", "86400"))
-    presigned_url = s3_client.generate_presigned_url(
-        "get_object",
-        Params={"Bucket": bucket, "Key": s3_key},
-        ExpiresIn=expiry,
-    )
-
-    logger.info("Uploaded deck to S3: %s", presigned_url)
-
-    # Clean up local file after successful upload
-    local_path.unlink(missing_ok=True)
-
-    return presigned_url
-
-
-def _get_azure_subscription_key() -> str | None:
-    """Get Azure subscription key from Secrets Manager or environment variable."""
-    # First check for Secrets Manager ARN (Lambda deployment)
-    secret_arn = os.environ.get("ANKIFY_AZURE_SECRET_ARN")
-    if secret_arn:
-        import boto3
-
-        client = boto3.client("secretsmanager")
-        response = client.get_secret_value(SecretId=secret_arn)
-        return response["SecretString"]
-    # Fall back to direct environment variable (local execution)
-    return os.getenv("ANKIFY__PROVIDERS__AZURE__SUBSCRIPTION_KEY")
-
-
-azure_subscription_key = _get_azure_subscription_key()
+azure_subscription_key = os.getenv("ANKIFY__PROVIDERS__AZURE__SUBSCRIPTION_KEY")
 if azure_subscription_key:
     tts_settings = Text2SpeechSettings(
         default_provider="azure",
@@ -203,12 +117,6 @@ else:
     )
     provider_settings = ProviderAccessSettings()
     logger.info("Using Edge TTS provider (as no AWS credentials found in env)")
-
-
-@mcp.custom_route("/health", methods=["GET"])
-async def health_check(request: Request):
-    """Health check endpoint for Lambda Web Adapter."""
-    return JSONResponse({"status": "healthy"})
 
 
 @mcp.tool()
@@ -248,8 +156,7 @@ def convert_TSV_to_Anki_deck(
         deck_name: name of the Anki deck (it's not the file name, it's the deck name within Anki)
 
     Returns:
-        URI of the generated .apkg file. The local server writes it to
-        ~/Downloads/ankify.
+        File URI of the generated .apkg file. The file is in ~/Downloads/ankify.
     """
     logger.info(
         "Received TOOL request: convert_TSV_to_Anki_deck: note_type '%s', deck_name '%s'",
@@ -272,7 +179,7 @@ def convert_TSV_to_Anki_deck(
             vocab_entries, decks_directory, deck_name, note_type
         )
 
-    return _upload_to_s3_if_lambda(output_file)
+    return output_file.resolve().as_uri()
 
 
 def _source_status(
@@ -297,9 +204,9 @@ def _source_status(
 
 
 def register_local_only_tools(server: fastmcp.FastMCP) -> None:
-    """Registers the tools that read files on the app user's computer.
+    """Registers the tools that need the app user's own computer.
 
-    They are not available on the HTTP server in AWS, which has no access to that disk.
+    They read the files of the Chrome extension and run the Anki desktop app.
     """
 
     @server.tool()
@@ -414,8 +321,7 @@ def _deck_file_from_argument(deck_file: str) -> Path:
     return path
 
 
-if not running_in_lambda:
-    register_local_only_tools(mcp)
+register_local_only_tools(mcp)
 
 
 def synthesize_audio(vocab_entries: list[VocabEntry], audio_dir: Path) -> None:
@@ -458,14 +364,4 @@ def package_anki_deck(
 
 
 if __name__ == "__main__":
-    # Local (stdio) MCP mode
     mcp.run(transport="stdio")
-    sys.exit(0)
-
-
-# ASGI app for uvicorn (used in Docker with Lambda Web Adapter)
-# About parameters see docs/ai_reports/mcp-http-transport-options.md
-app = mcp.http_app(
-    stateless_http=True,
-    json_response=True,
-)
