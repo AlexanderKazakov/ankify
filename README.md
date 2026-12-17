@@ -41,14 +41,16 @@ uv venv --python 3.12
 For a local MCP server with free Edge TTS:
 
 ```bash
-uv pip install -e .[local-mcp]
+uv sync --locked --extra local-mcp
 ```
 
-To also enable Azure and AWS Polly TTS providers (require API keys), add their extras:
+To also enable Azure and AWS Polly TTS providers (require API keys), name their extras in the same command:
 
 ```bash
-uv pip install -e .[local-mcp,tts-azure,tts-aws]
+uv sync --locked --extra local-mcp --extra tts-azure --extra tts-aws
 ```
+
+`uv sync --locked` installs exactly the versions from `uv.lock`. It removes the packages of every extra that the command does not name. So one command must name all the extras you use.
 
 ### Development
 
@@ -139,6 +141,9 @@ Add to your MCP client (Claude Desktop, Cursor, etc.) configuration:
         "--directory",
         "/path/to/ankify",
         "run",
+        "--locked",
+        "--extra",
+        "local-mcp",
         "python",
         "-m",
         "ankify.mcp.ankify_mcp_server"
@@ -147,6 +152,8 @@ Add to your MCP client (Claude Desktop, Cursor, etc.) configuration:
   }
 }
 ```
+
+With `--locked` and `--extra local-mcp`, uv installs exactly the versions from `uv.lock` before every start of the server. So the packages are also right after you update the repository. If you use Azure or AWS Polly, add `"--extra", "tts-azure"` or `"--extra", "tts-aws"` in the same way.
 
 ### Tools
 
@@ -211,12 +218,10 @@ Requirements:
 
 From my (limited to English, German, and Russian) experience, all "Neural" engines create good enough pronunciation in 99.9% cases and good for learning. "Standard" engines are a bit worse and OK for native speakers to understand, but not good enough to learn a foreign language pronunciation. But "Standard" engines are only on AWS, so it's quite unlikely you'll use them anyway, while all the default options use providers with "Neural" engines.
 
-Install specific providers:
+Each provider is one extra: `tts-azure`, `tts-aws` and `tts-edge`. The extra `local-mcp` contains `tts-edge`. Install all the extras you use with one command:
 
 ```bash
-uv pip install -e .[tts-azure]
-uv pip install -e .[tts-aws]
-uv pip install -e .[tts-edge]
+uv sync --locked --extra local-mcp --extra tts-azure --extra tts-aws
 ```
 
 ## Environment Variables

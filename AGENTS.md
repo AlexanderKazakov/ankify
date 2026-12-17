@@ -66,7 +66,8 @@ add that file to the `paths` list.
 
 ### Permissions & Automation
 
-- **Python, pip, tests, etc. execution:** Always through `uv run` or `uv pip`. Do not invoke `python`, `pip`, `pytest`, `ruff` directly.
+- **Python, tests, etc. execution:** Always through `uv run`. Do not invoke `python`, `pip`, `pytest`, `ruff` directly.
+- **Packages:** Install packages only with `uv sync --locked`. It takes exactly the versions from `uv.lock`. Do not use `uv pip install`: it ignores `uv.lock` and takes the newest versions. The code of the Anki desktop import is the one exception. The version of the Anki library comes from the installed Anki, so `uv.lock` cannot hold it.
 - **File operations:** Avoid destructive shell commands (`rm`, `mv`, `rmdir`, `chmod`, `chown`). Use the `Edit` / `Write` tools for file content changes.
 - **Git:** Follow the instructions. By default, do not commit or push. When asked, you can do whatever you need to accomplish the task, except really desctructive irreversible operations, of course.
 
