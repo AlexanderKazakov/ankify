@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from ankify import google_translate_saved as gts
+from ankify.chrome_extension import google_translate_saved as gts
 
 
 def _row(

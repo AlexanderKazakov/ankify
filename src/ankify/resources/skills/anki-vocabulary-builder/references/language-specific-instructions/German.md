@@ -24,4 +24,4 @@ Some good examples (if we were making a German-English vocabulary out of these w
 - "abwesend" - "absent, away"
 - "anwesend" - "present, attendant"
 - "jemanden von etwas ablenken" - "to distract someone from something"
-- "die Art / dir Arten" - "type, kind; way, manner"
+- "die Art / die Arten" - "type, kind; way, manner"

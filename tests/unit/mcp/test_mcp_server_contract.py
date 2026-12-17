@@ -167,9 +167,9 @@ async def test_convert_tool_returns_the_deck_file_uri(
 
 
 def test_decks_go_to_the_downloads_folder(mcp_server):
-    assert mcp_server.decks_directory == (
-        Path("~/Downloads/ankify").expanduser().resolve()
-    )
+    from ankify.platforms.downloads import ankify_folder
+
+    assert mcp_server.decks_directory == ankify_folder()
 
 
 def test_package_anki_deck_creates_the_decks_directory(
@@ -197,12 +197,12 @@ def test_package_anki_deck_creates_the_decks_directory(
 def local_server(mcp_server, monkeypatch, tmp_path):
     from fastmcp import FastMCP
 
-    from ankify import chrome_extension_files, google_translate_saved, text_input
+    from ankify.chrome_extension import files, google_translate_saved, text_input
 
     monkeypatch.setattr(
-        chrome_extension_files,
-        "EXTENSION_FILES_DIRECTORY",
-        tmp_path / "Downloads" / "ankify",
+        files,
+        "candidate_ankify_folders",
+        lambda: iter([tmp_path / "Downloads" / "ankify"]),
     )
     monkeypatch.setattr(
         google_translate_saved,
@@ -265,10 +265,8 @@ def _write_text_input(path: Path, texts: list[str]) -> None:
 
 
 @pytest.mark.asyncio
-async def test_extension_input_tool_returns_new_items_once(local_server):
-    from ankify import chrome_extension_files
-
-    directory = chrome_extension_files.EXTENSION_FILES_DIRECTORY
+async def test_extension_input_tool_returns_new_items_once(local_server, tmp_path):
+    directory = tmp_path / "Downloads" / "ankify"
     _write_snapshot(
         directory / "google-translate-test.json",
         [["en", "ru", "excess", "избыток"], ["ru", "en", "кошка", "cat"]],
@@ -314,12 +312,9 @@ async def test_extension_input_tool_returns_new_items_once(local_server):
 
 
 @pytest.mark.asyncio
-async def test_extension_input_tool_works_with_one_source_only(local_server):
-    from ankify import chrome_extension_files
-
+async def test_extension_input_tool_works_with_one_source_only(local_server, tmp_path):
     _write_text_input(
-        chrome_extension_files.EXTENSION_FILES_DIRECTORY / "text-input-test.json",
-        ["Schadenfreude"],
+        tmp_path / "Downloads" / "ankify" / "text-input-test.json", ["Schadenfreude"]
     )
 
     async with Client(local_server) as client:
@@ -336,24 +331,19 @@ async def test_extension_input_tool_works_with_one_source_only(local_server):
 
 
 @pytest.mark.asyncio
-async def test_extension_input_tool_reports_missing_files_without_error(
-    local_server,
+async def test_extension_input_tool_lists_the_searched_folders_without_files(
+    local_server, tmp_path
 ):
     async with Client(local_server) as client:
         result = await client.call_tool("get_new_input_from_Chrome_extension", {})
 
-    assert result.data.splitlines() == [
-        "Google Translate saved phrases: none.",
-        "",
-        "Texts added in the Chrome extension: none.",
-    ]
+    assert "No files of the Ankify Chrome extension found" in result.data
+    assert result.data.splitlines()[-1] == f"- {tmp_path / 'Downloads' / 'ankify'}"
 
 
 @pytest.mark.asyncio
-async def test_extension_input_tool_fails_on_a_broken_file(local_server):
-    from ankify import chrome_extension_files
-
-    path = chrome_extension_files.EXTENSION_FILES_DIRECTORY / "text-input-broken.json"
+async def test_extension_input_tool_fails_on_a_broken_file(local_server, tmp_path):
+    path = tmp_path / "Downloads" / "ankify" / "text-input-broken.json"
     path.parent.mkdir(parents=True)
     path.write_text("{", encoding="utf-8")
 
@@ -368,15 +358,17 @@ async def test_import_tool_imports_the_deck_file_given_as_uri_or_path(
 ):
     from ankify import anki_desktop
 
+    profile = object()
     received: list[Path] = []
 
-    def fake_deliver_deck(deck: Path) -> anki_desktop.DeliveryResult:
+    def fake_deliver_deck(deck: Path, used_profile) -> anki_desktop.DeliveryResult:
+        assert used_profile is profile
         received.append(deck)
         return anki_desktop.DeliveryResult(
             imported=True, synced=True, message="Imported into Anki. Synced to AnkiWeb."
         )
 
-    monkeypatch.setattr(anki_desktop, "is_available", lambda: True)
+    monkeypatch.setattr(anki_desktop, "find_profile", lambda: profile)
     monkeypatch.setattr(anki_desktop, "deliver_deck", fake_deliver_deck)
     deck = tmp_path / "deck.apkg"
     deck.write_bytes(b"deck")
@@ -395,12 +387,7 @@ async def test_import_tool_imports_the_deck_file_given_as_uri_or_path(
 
 
 @pytest.mark.asyncio
-async def test_import_tool_rejects_missing_and_wrong_files(
-    local_server, monkeypatch, tmp_path
-):
-    from ankify import anki_desktop
-
-    monkeypatch.setattr(anki_desktop, "is_available", lambda: True)
+async def test_import_tool_rejects_missing_and_wrong_files(local_server, tmp_path):
     text_file = tmp_path / "notes.txt"
     text_file.write_text("not a deck", encoding="utf-8")
 
@@ -422,12 +409,25 @@ async def test_import_tool_explains_when_anki_is_not_available(
 ):
     from ankify import anki_desktop
 
-    monkeypatch.setattr(anki_desktop, "is_available", lambda: False)
+    def no_profile():
+        raise anki_desktop.AnkiDesktopError("No Anki profile found.")
+
+    monkeypatch.setattr(anki_desktop, "find_profile", no_profile)
     deck = tmp_path / "deck.apkg"
     deck.write_bytes(b"deck")
 
     async with Client(local_server) as client:
-        with pytest.raises(ToolError, match="not available on this computer"):
+        with pytest.raises(ToolError, match="No Anki profile found. Import the deck"):
             await client.call_tool(
                 "import_deck_into_Anki_desktop", {"deck_file": str(deck)}
             )
+
+
+@pytest.mark.asyncio
+async def test_tool_texts_do_not_depend_on_the_operating_system(mcp_server):
+    async with Client(mcp_server.mcp) as client:
+        tools = await client.list_tools()
+
+    for tool in tools:
+        for name in ("macOS", "Linux", "Windows", "Ubuntu"):
+            assert name not in tool.description, tool.name

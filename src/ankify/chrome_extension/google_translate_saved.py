@@ -1,9 +1,9 @@
 """Reads the Google Translate "Saved" snapshots written by the Ankify Chrome extension.
 
 The extension (see `chrome-extension/` in the repository) writes one JSON file per
-Chrome profile to `~/Downloads/ankify/google-translate-<install id>.json`. Each file holds the
-complete saved list of one Google account. This module merges those files and keeps
-track of the phrases that were already handed to the AI client.
+Chrome profile, `google-translate-<install id>.json` in the Downloads folder. Each
+file holds the complete saved list of one Google account. This module merges those
+files and keeps track of the phrases that were already handed to the AI client.
 
 A phrase is identified by the whole row: source language, target language, source
 text and target text. The phrases already returned are stored in
@@ -17,12 +17,11 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
-from .chrome_extension_files import EXTENSION_FILES_DIRECTORY
-from .logging import get_logger
+from ..logging import get_logger
+from .files import GOOGLE_TRANSLATE_FILE_PATTERN
 
 logger = get_logger(__name__)
 
-SNAPSHOT_FILE_PATTERN = "google-translate-*.json"
 PROCESSED_PHRASES_FILE = Path("~/ankify/processed_saved_phrases.json").expanduser()
 
 SNAPSHOT_SCHEMA_VERSION = 1
@@ -125,7 +124,11 @@ def read_all_snapshots(directory: Path) -> dict[str, list[SavedPhrase]]:
     files the result is empty.
     Raises SnapshotError when one of the files is not valid.
     """
-    files = sorted(directory.glob(SNAPSHOT_FILE_PATTERN)) if directory.is_dir() else []
+    files = (
+        sorted(directory.glob(GOOGLE_TRANSLATE_FILE_PATTERN))
+        if directory.is_dir()
+        else []
+    )
     return {path.name: read_snapshot_file(path) for path in files}
 
 
@@ -188,7 +191,7 @@ def save_processed_keys(path: Path, processed: ProcessedKeys) -> None:
 
 
 def take_new_phrases(
-    snapshots_directory: Path | None = None,
+    snapshots_directory: Path,
     processed_file: Path | None = None,
 ) -> NewPhrasesResult:
     """Returns the saved phrases that were not returned before, and marks them as returned.
@@ -202,14 +205,13 @@ def take_new_phrases(
        the phrases the app user removed from that account. Groups of files that
        are not present stay as they are. Save.
     """
-    snapshots_directory = snapshots_directory or EXTENSION_FILES_DIRECTORY
     processed_file = processed_file or PROCESSED_PHRASES_FILE
 
     snapshots = read_all_snapshots(snapshots_directory)
     if not snapshots:
         logger.info(
             "No snapshot files matching %s in %s",
-            SNAPSHOT_FILE_PATTERN,
+            GOOGLE_TRANSLATE_FILE_PATTERN,
             snapshots_directory,
         )
         return NewPhrasesResult(new_phrases=[], total_saved=0, snapshot_files=0)

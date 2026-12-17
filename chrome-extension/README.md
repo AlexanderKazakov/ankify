@@ -39,8 +39,8 @@ or a sentence. For a text with several paragraphs, paste it into the popup.
 
 ## How the files are written
 
-Everything goes to `~/Downloads/ankify`. The folder is relative to the Chrome
-download directory, and Chrome creates it. `<install id>` is a random id created
+Everything goes to the folder `ankify` in the Chrome download folder, normally
+`~/Downloads/ankify`. Chrome creates it. `<install id>` is a random id created
 on the first run.
 
 **`text-input-<install id>.json`** holds every text you added in this Chrome
@@ -90,9 +90,9 @@ extension reads the default account of the profile.
 
 ### Chrome settings that matter
 
-- The files go to the Chrome download location. The default is `~/Downloads`.
-  If you changed it, the files go below that folder instead, and the MCP server
-  will not find them.
+- The files go to the Chrome download location. The default is the Downloads folder
+  of your system. If you changed it in Chrome, the MCP server reads the new location
+  from the Chrome settings.
 - Chrome's "Ask where to save each file before downloading" setting must be off.
   Otherwise Chrome opens a file dialog on every write.
 - Chrome shows a short warning about developer-mode extensions at startup. That

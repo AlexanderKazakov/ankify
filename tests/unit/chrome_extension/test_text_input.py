@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from ankify import text_input as ti
+from ankify.chrome_extension import text_input as ti
 
 
 def _entry(text: str, added_at: str, edited_at: str | None = None) -> dict:

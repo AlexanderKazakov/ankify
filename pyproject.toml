@@ -14,6 +14,7 @@ dependencies = [
     "tenacity",
     "python-dotenv",
     "fastmcp>=3.0.0,<4",
+    "uv>=0.13.13",
 ]
 
 [project.optional-dependencies]

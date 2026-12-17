@@ -14,14 +14,12 @@ from pydantic import Field
 from dotenv import load_dotenv
 from mcp.types import Icon
 
-from ankify import (
-    anki_desktop,
-    chrome_extension_files,
-    google_translate_saved,
-    text_input,
-)
+from ankify import anki_desktop
 from ankify.anki.anki_deck_creator import AnkiDeckCreator
+from ankify.chrome_extension import files as chrome_extension_files
+from ankify.chrome_extension import google_translate_saved, text_input
 from ankify.mcp.skill_tool import SKILL_TOOL_NAME, register_skill_tool
+from ankify.platforms.downloads import ankify_folder
 from ankify.settings import (
     AWSProviderAccess,
     AzureProviderAccess,
@@ -81,12 +79,12 @@ register_skill_tool(mcp)
 
 load_dotenv()
 
-# Where the finished .apkg files are written: next to the files of the Chrome
-# extension. Everything in that folder is for the app user and can be deleted at
-# any time. The server state stays in ~/ankify. The folder is created by the first
-# deck, not at server start, because macOS asks the app user for permission on the
-# first access to the Downloads folder.
-decks_directory = Path("~/Downloads/ankify").expanduser().resolve()
+# Where the finished .apkg files are written: the folder `ankify` in the Downloads
+# folder of the system. Everything in that folder is for the app user and can be
+# deleted at any time. The server state stays in ~/ankify. The folder is created by
+# the first deck, not at server start, because macOS asks the app user for permission
+# on the first access to the Downloads folder.
+decks_directory = ankify_folder()
 
 
 azure_subscription_key = os.getenv("ANKIFY__PROVIDERS__AZURE__SUBSCRIPTION_KEY")
@@ -156,7 +154,8 @@ def convert_TSV_to_Anki_deck(
         deck_name: name of the Anki deck (it's not the file name, it's the deck name within Anki)
 
     Returns:
-        File URI of the generated .apkg file. The file is in ~/Downloads/ankify.
+        File URI of the generated .apkg file. The file is in the folder `ankify` in
+        the user's Downloads folder.
     """
     logger.info(
         "Received TOOL request: convert_TSV_to_Anki_deck: note_type '%s', deck_name '%s'",
@@ -235,12 +234,23 @@ def register_local_only_tools(server: fastmcp.FastMCP) -> None:
 
         Returns:
             One status line per source, followed by its new items when there are any.
+            When there are no files of the extension at all, also the folders that
+            were searched.
         """
         logger.info("Received TOOL request: get_new_input_from_Chrome_extension")
-        directory = chrome_extension_files.EXTENSION_FILES_DIRECTORY
+        search = chrome_extension_files.find_extension_files()
+        if search.directory is None:
+            searched = "\n".join(f"- {folder}" for folder in search.searched)
+            return (
+                "No files of the Ankify Chrome extension found. Either the extension "
+                "is not installed in Chrome, or it has not written its files yet. "
+                f"Searched in:\n{searched}"
+            )
         try:
-            from_google_translate = google_translate_saved.take_new_phrases(directory)
-            from_extension_itself = text_input.take_new_texts(directory)
+            from_google_translate = google_translate_saved.take_new_phrases(
+                search.directory
+            )
+            from_extension_itself = text_input.take_new_texts(search.directory)
         except (google_translate_saved.SnapshotError, text_input.TextInputError) as e:
             logger.error("%s", e)
             raise ValueError(str(e))
@@ -282,12 +292,13 @@ def register_local_only_tools(server: fastmcp.FastMCP) -> None:
         Imports an .apkg deck file into the Anki desktop app and syncs it to AnkiWeb.
 
         Call this tool right after convert_TSV_to_Anki_deck, with the URI that tool
-        returned. It needs macOS and Anki installed with the Anki launcher.
+        returned.
 
         When Anki is closed, the deck is imported into the user's collection and
-        synced to AnkiWeb without any action by the user. That takes about ten
-        seconds. When Anki is open, the deck file is handed to Anki, which shows its
-        Import dialog, and the user must click Import there.
+        synced to AnkiWeb without any action by the user. That takes a few seconds,
+        and longer on the first call and after an update of Anki. When Anki is open,
+        the deck file is handed to Anki, which shows its Import dialog, and the user
+        must click Import there.
 
         Returns:
             A status text that says what happened and what the user must do, if
@@ -296,15 +307,16 @@ def register_local_only_tools(server: fastmcp.FastMCP) -> None:
         logger.info(
             "Received TOOL request: import_deck_into_Anki_desktop: %s", deck_file
         )
-        if not anki_desktop.is_available():
+        path = _deck_file_from_argument(deck_file)
+        try:
+            profile = anki_desktop.find_profile()
+        except anki_desktop.AnkiDesktopError as e:
+            logger.error("%s", e)
             raise ValueError(
                 "Automatic import into the Anki desktop app is not available on this "
-                "computer. It needs macOS and Anki installed with the Anki launcher "
-                "(Anki 25.06 or later). Import the deck file by hand."
+                f"computer. {e} Import the deck file by hand."
             )
-        path = _deck_file_from_argument(deck_file)
-        result = anki_desktop.deliver_deck(path)
-        return result.message
+        return anki_desktop.deliver_deck(path, profile).message
 
 
 def _deck_file_from_argument(deck_file: str) -> Path:

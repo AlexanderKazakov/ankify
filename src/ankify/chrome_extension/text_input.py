@@ -1,7 +1,7 @@
 """Reads the texts the app user added in the Ankify Chrome extension.
 
 The extension (see `chrome-extension/` in the repository) writes one JSON file per
-Chrome profile to `~/Downloads/ankify/text-input-<install id>.json`. Each file holds
+Chrome profile, `text-input-<install id>.json` in the Downloads folder. Each file holds
 every text the app user added in that profile and has not deleted. The texts have
 no translation and no language tag. This module merges those files and keeps track
 of the texts that were already handed to the AI client.
@@ -16,12 +16,11 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .chrome_extension_files import EXTENSION_FILES_DIRECTORY
-from .logging import get_logger
+from ..logging import get_logger
+from .files import TEXT_INPUT_FILE_PATTERN
 
 logger = get_logger(__name__)
 
-TEXT_INPUT_FILE_PATTERN = "text-input-*.json"
 PROCESSED_TEXTS_FILE = Path("~/ankify/processed_text_input.json").expanduser()
 
 TEXT_INPUT_SCHEMA_VERSION = 1
@@ -161,7 +160,7 @@ def save_processed_texts(path: Path, processed: ProcessedTexts) -> None:
 
 
 def take_new_texts(
-    directory: Path | None = None,
+    directory: Path,
     processed_file: Path | None = None,
 ) -> NewTextsResult:
     """Returns the texts that were not returned before, and marks them as returned.
@@ -175,7 +174,6 @@ def take_new_texts(
        the texts the app user deleted in that profile. Groups of files that are
        not present stay as they are. Save.
     """
-    directory = directory or EXTENSION_FILES_DIRECTORY
     processed_file = processed_file or PROCESSED_TEXTS_FILE
 
     files = read_all_text_input_files(directory)

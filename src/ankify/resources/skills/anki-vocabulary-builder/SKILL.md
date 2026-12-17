@@ -39,7 +39,7 @@ The user may ask for some corrections or improvements. There may be several roun
 
 When the user asks for the deck, build the TSV from the reviewed table (see the "TSV format" section below) and call the `convert_TSV_to_Anki_deck` tool. Pay close attention to the tool arguments.
 
-The tool returns a link to the deck file. If the `import_deck_into_Anki_desktop` tool is available, call it with that link right away. It imports the deck into the Anki desktop app and syncs it to AnkiWeb. Its result says what happened. Repeat that result to the user in one or two sentences. If it says that Anki's Import dialog was opened, tell the user to click Import in Anki. If `import_deck_into_Anki_desktop` is not available, or its result says that the automatic import failed, give the user the link so they can import the deck by hand.
+The tool returns a link to the deck file. If the `import_deck_into_Anki_desktop` tool is available, call it with that link right away. It imports the deck into the Anki desktop app and syncs it to AnkiWeb. Its result says what happened. Repeat that result to the user in one or two sentences. If it says that Anki's Import dialog was opened, tell the user to click Import in Anki. If `import_deck_into_Anki_desktop` is not available, or its result says that nothing was imported or that the automatic import failed, also give the user the link so they can import the deck by hand.
 
 
 # Detailed instructions

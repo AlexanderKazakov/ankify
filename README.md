@@ -16,9 +16,7 @@ Ankify is an MCP server for AI clients such as Claude Desktop and Cursor. It com
 1. **Collect.** The [Chrome extension](chrome-extension/README.md) copies the phrases you saved in Google Translate. It also keeps any text you add. Paste the text in the extension popup, or select it on a web page and choose "Add to Ankify" in the right-click menu.
 2. **Build the table.** You ask your AI client for cards. It calls `get_new_input_from_Chrome_extension` to get the new phrases and texts. It follows the packaged skill and shows you a vocabulary table with precise translations. You review the table.
 3. **Make the deck.** The AI client calls `convert_TSV_to_Anki_deck`. The tool adds text-to-speech audio and packs everything into an Anki `.apkg` file.
-4. **Import.** The AI client calls `import_deck_into_Anki_desktop`. The tool imports the deck into your Anki desktop app and syncs it to AnkiWeb. You click nothing.
-
-The automatic import needs macOS, see [Automatic import into Anki (macOS)](#automatic-import-into-anki-macos). On other systems you open the `.apkg` file in Anki yourself.
+4. **Import.** The AI client calls `import_deck_into_Anki_desktop`. The tool imports the deck into your Anki desktop app and syncs it to AnkiWeb. If Anki is closed, you click nothing. If it is open, you click Import once, see [Automatic import into Anki](#automatic-import-into-anki).
 
 ## Features
 
@@ -26,7 +24,7 @@ The automatic import needs macOS, see [Automatic import into Anki (macOS)](#auto
 - **Many languages**: text-to-speech with Edge TTS, Azure and AWS Polly.
 - **Local MCP server**: it runs on your computer and works with every MCP client that can start a local server, for example Claude Desktop and Cursor.
 - **Agent Skill**: `src/ankify/resources/skills/anki-vocabulary-builder/` - a standard `SKILL.md`-format folder. The MCP server returns it through the tool `read_vocabulary_builder_skill`. The folder can also be copied directly into your agent's skills.
-- **Deck files**: the server writes the `.apkg` files to `~/Downloads/ankify`.
+- **Deck files**: the server writes the `.apkg` files to the folder `ankify` in your Downloads folder.
 
 If the deck name is equal to the name of an existing deck in your Anki, it will be loaded directly into the existing deck. Clarification of possible note types: see [docs/Anki_note_types.md](docs/Anki_note_types.md). On the order of new cards, see [docs/Anki_new_card_order.md](docs/Anki_new_card_order.md).
 
@@ -160,7 +158,7 @@ Add to your MCP client (Claude Desktop, Cursor, etc.) configuration:
 ### Chrome extension: your own texts and Google Translate saved phrases
 
 The [chrome-extension](chrome-extension/README.md) collects input for the AI
-client in two ways and writes it to `~/Downloads/ankify`:
+client in two ways and writes it to the folder `ankify` in your Downloads folder:
 
 - You can add any text yourself: paste or type it in the extension popup, or
   select text on a web page and choose "Add to Ankify" in the right-click menu.
@@ -184,43 +182,24 @@ The Google Translate part is unofficial. Google offers no API for the Saved list
 so the extension reads the Saved page itself and can stop working when Google
 changes it.
 
-### Automatic import into Anki (macOS)
+### Automatic import into Anki
 
 The AI client calls `import_deck_into_Anki_desktop` with the file from
-`convert_TSV_to_Anki_deck`. That tool imports the deck into the Anki
-desktop app and syncs it to AnkiWeb, so the cards are on your phone a few seconds
-later. You do not open Anki and you do not click anything. Requirements:
+`convert_TSV_to_Anki_deck`. The tool backs up your collection, imports the deck and
+syncs it to AnkiWeb, so the cards are on your phone a few seconds later.
 
-- macOS, and Anki installed with the Anki launcher (Anki 25.06 or later from
-  apps.ankiweb.net). The launcher keeps Anki's own Python environment in
-  `~/Library/Application Support/AnkiProgramFiles`, and ankify uses exactly that
-  environment, so the library version always matches your Anki.
-- Your Anki profile is signed in to AnkiWeb with "Automatically sync on profile
-  open/close" turned on (that is Anki's default). With several profiles, the one
-  you opened last is used.
+**If Anki is closed**, you click nothing.
 
-What happens when Anki is closed: a short script runs with Anki's own interpreter.
-It writes a backup into Anki's backups folder, imports the deck with the same call
-Anki's Import dialog uses, and closes the collection. Then Anki is started as a
-background process without a window or Dock icon. It syncs on profile open, receives
-the normal quit request, syncs again on close and exits. The tool checks the
-collection afterwards and reports "Synced to AnkiWeb" only when every note was
-accepted. The whole step takes about ten seconds. Anki's output goes to
-`~/ankify/anki-background.log`.
+**If Anki is open**, you click once. Anki keeps all your cards in one file and locks it
+while it is open, so that no other program can damage it. Ankify cannot import the deck
+itself then. It passes the deck to Anki, Anki shows its Import dialog, and you click
+Import. The new cards sync when you close Anki or click Sync.
 
-What happens when Anki is open: the deck file is handed to Anki, which shows its
-Import dialog. Click Import there. Anki syncs when you close it.
+Requirements:
 
-When Anki is not installed this way, or on another platform, the tool reports that
-it is not available, the AI client gives you the link to the `.apkg` file, and you
-import it by hand. The deck files are in `~/Downloads/ankify`. You can delete them
-after the import.
-
-Safety: the import and the sync are single database transactions in Anki's own
-code. An error rolls them back on your Mac and on AnkiWeb. If the background Anki
-does not finish within ninety seconds, for example because AnkiWeb asks a question
-that needs you, it is stopped, which is as safe as an Anki crash, and the tool tells
-you to open Anki once. Your cards are in the collection either way.
+- Anki 23.12 or later, opened at least once.
+- To sync, sign in to AnkiWeb in Anki and keep its automatic sync on. With several
+  profiles, the one you opened last is used.
 
 ## TTS Providers
 
