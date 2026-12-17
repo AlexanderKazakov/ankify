@@ -22,6 +22,11 @@ def has_cjk(text: str) -> bool:
     return False
 
 
+def count_chinese_characters(text: str) -> int:
+    """Chinese characters, also the ones in Japanese and Korean texts."""
+    return sum("CJK UNIFIED IDEOGRAPH" in unicodedata.name(char, "") for char in text)
+
+
 def replace_separators_with_ssml_breaks(
     text: str, mapping: list[tuple[str, str]]
 ) -> str:

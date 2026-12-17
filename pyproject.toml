@@ -19,13 +19,23 @@ dependencies = [
 
 [project.optional-dependencies]
 # TTS providers
-tts-azure = ["azure-cognitiveservices-speech"]
+tts-azure = ["httpx"]
 tts-aws = ["boto3"]
 tts-edge = ["edge-tts"]
 # Local MCP with free edge-tts
 local-mcp = ["ankify[tts-edge]"]
-# Development tools
-dev = ["pytest", "pytest-asyncio", "pytest-mock", "ruff"]
+# Public MCP server over HTTP with Azure TTS, sign-in and Postgres
+public-server = [
+    "ankify[tts-azure]",
+    "asyncpg",
+    "cryptography",
+    "py-key-value-aio[postgresql]",
+    "pydantic-settings",
+    "starlette",
+    "uvicorn",
+]
+# Development tools. The tests need azure-cognitiveservices-speech for speech-to-text.
+dev = ["pytest", "pytest-asyncio", "pytest-mock", "ruff", "azure-cognitiveservices-speech"]
 
 [build-system]
 requires = ["hatchling"]
@@ -49,8 +59,6 @@ testpaths = ["tests"]
 filterwarnings = [
     "ignore::DeprecationWarning",
 ]
-
-[tool.pytest_asyncio]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
@@ -59,6 +67,7 @@ packages = ["src/ankify"]
 include = [
   "src/ankify/anki/templates/*.html",
   "src/ankify/anki/templates/*.css",
+  "src/ankify/database/migrations/*.sql",
   "src/ankify/resources/*.json",
   "src/ankify/resources/icons/*.png",
   "src/ankify/resources/skills",
@@ -69,6 +78,7 @@ include = [
 include = [
   "src/ankify/anki/templates/*.html",
   "src/ankify/anki/templates/*.css",
+  "src/ankify/database/migrations/*.sql",
   "src/ankify/resources/*.json",
   "src/ankify/resources/icons/*.png",
   "src/ankify/resources/skills",

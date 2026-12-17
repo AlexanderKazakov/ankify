@@ -3,23 +3,32 @@
 
 ## Project Overview
 
-Ankify converts vocabulary tables into Anki decks with text-to-speech audio. It runs as a local MCP server (stdio) that exposes the deck-building tool and a tool that returns the vocabulary-builder skill. The AI client builds the vocabulary table by following the skill, then calls the tool. The server also exposes a tool that returns the input collected by the Chrome extension: the phrases the app user saved in Google Translate, and the texts the app user added in the extension.
+Ankify converts vocabulary tables into Anki decks with text-to-speech audio. It runs as a local MCP server (stdio) that exposes the deck-building tool and a tool that returns the vocabulary-builder skill. The AI client builds the vocabulary table by following the skill, then calls the tool. The local server also exposes a tool that returns the input collected by the Chrome extension: the phrases the app user saved in Google Translate, and the texts the app user added in the extension.
+
+A second start module is the public server. It speaks MCP over HTTP for the Claude and ChatGPT websites. The plans for it are in `openspec/changes/`.
 
 **Data flow:** Vocabulary Table (TSV, built by the AI client following the skill) → TTS → Audio Files → Anki Deck (.apkg) → `import_deck_into_Anki_desktop` tool: import into the Anki desktop app → sync to AnkiWeb
 
-**Chrome extension input flow:** Google Translate: the extension reads translate.google.com/saved → `~/Downloads/ankify/google-translate-<id>.json`. Own texts: the app user adds text in the extension popup or through its right-click menu → `~/Downloads/ankify/text-input-<id>.json`. Both → `get_new_input_from_Chrome_extension` tool → Markdown table and numbered list for the AI client
+**Chrome extension input flow:** Google Translate: the extension reads translate.google.com/saved → `~/Downloads/ankify/google-translate-<id>.json`. Own texts: the app user adds text in the extension popup or through its right-click menu → `~/Downloads/ankify/text-input-<id>.json`. Both → `get_new_input_from_Chrome_extension` tool → Markdown table and numbered list for the AI client. An extension that is connected with a public server uploads the same JSON to `/extension-input/<id>/<kind>` and writes no files.
 
 ### Components
 
-- **MCP Server** (`src/ankify/mcp/`) - FastMCP server exposing `convert_TSV_to_Anki_deck`, `get_new_input_from_Chrome_extension`, `import_deck_into_Anki_desktop` and `read_vocabulary_builder_skill`. No resources, no prompts, no Jinja templating. The server writes the finished deck files to the folder `ankify` in Downloads, where everything can be deleted at any time. The server state (processed phrases, the Anki library) lives in `~/ankify`. Tool names, descriptions and results must not depend on the operating system.
+- **Local server** (`src/ankify/mcp/ankify_mcp_server.py`) - FastMCP server over stdio exposing `convert_TSV_to_Anki_deck`, `get_new_input_from_Chrome_extension`, `import_deck_into_Anki_desktop` and `read_vocabulary_builder_skill`. No resources, no prompts, no Jinja templating. The server writes the finished deck files to the folder `ankify` in Downloads, where everything can be deleted at any time. The server state (processed phrases, the Anki library) lives in `~/ankify`. Tool names, descriptions and results must not depend on the operating system. Do not rename this module: the configurations of MCP clients contain its name.
+- **Public server** (`src/ankify/mcp/ankify_public_server.py`) - the same FastMCP tools over HTTP at `/mcp`, without `import_deck_into_Anki_desktop`, which needs the computer of the app user. It uses only Azure TTS. It returns an HTTPS link to the deck file, which works for 24 hours (`deck_links.py`). Its settings are in `public_server_settings.py`. It runs as one process, because the limit of parallel TTS requests lives in the memory of the process.
+- **Sign-in on the public server** (`src/ankify/mcp/sign_in.py`) - every MCP request needs an OAuth access token. This module is the only place that knows the sign-in provider. The rest of the code asks `current_app_user_id()`. The sign-in with Google is provisional, see `openspec/changes/oauth-sign-in/design.md`.
+- **Usage limits of the public server** (`src/ankify/usage_limits.py`) - limits per note side, per deck, per app user and day, and for the TTS characters of all app users per day. A deck is counted before its first TTS request, and a failed deck stays counted. The local server has no limits. The convert tool raises `ToolError` for errors that the AI client can act on. The public server hides all other error texts.
+- **Database of the public server** (`src/ankify/database/`) - Postgres through `asyncpg`. The public server runs the missing SQL files from `migrations/` at start. Never change a file that is already on `main`. Add a new file with the next number. The local server has no database.
+- **Shared server code** (`src/ankify/mcp/server_setup.py`, `src/ankify/mcp/convert_tool.py`, `src/ankify/deck_builder.py`) - the parts that both servers use. Code for both servers belongs here and not into one of the two start modules.
 - **Skill tool** (`src/ankify/mcp/skill_tool.py`, tool `read_vocabulary_builder_skill`) - returns the vocabulary-builder skill from `src/ankify/resources/skills/anki-vocabulary-builder/`. A call without arguments returns `SKILL.md`. A call with `reference_files` returns only the listed files from `references/`. The allowed values of `reference_files` are built from that folder at server start, so a new reference file needs no code change. The skill is a tool and not an MCP resource, because the model can call a tool by itself in every MCP client.
 - **Google Translate saved phrases** (`src/ankify/chrome_extension/google_translate_saved.py`) - reads the `google-translate-*.json` snapshot files written by the Chrome extension, merges them, and tracks the phrases already returned in `~/ankify/processed_saved_phrases.json`.
 - **Text input** (`src/ankify/chrome_extension/text_input.py`) - reads the `text-input-*.json` files written by the Chrome extension, merges them, and tracks the texts already returned in `~/ankify/processed_text_input.json`. The folder both readers use is found once, in `src/ankify/chrome_extension/files.py`.
+- **Extension input on the public server** (`src/ankify/chrome_extension/server_input.py`, `src/ankify/mcp/extension_upload.py`) - stores the uploaded JSON per app user and browser in Postgres. The rules for new items are `select_new_phrases` and `select_new_texts` in the two modules above. Both servers use them. The tool itself is in `src/ankify/mcp/extension_input_tool.py`.
 - **Downloads folder** (`src/ankify/platforms/downloads.py`) - lists the places where the folder `ankify` may be: the Downloads folder the system reports, `~/Downloads`, the download folder set in Chrome. Decks go to the first one. The extension files are read from the first one that has some.
 - **Platforms** (`src/ankify/platforms/`) - the only place with code for one operating system: one class each for Linux, macOS and Windows. Everything else asks `current_platform()` and never checks `sys.platform`.
-- **Chrome extension** (`chrome-extension/`) - Manifest V3, plain JavaScript, no build step. The popup (`popup.html`, `popup.js`) is where the app user adds texts. The list logic and the file format live in `text_input_store.js`, the Google Translate page parsing in `saved_page_parser.js`. Both are pure modules without Chrome APIs. Tests run with `node --test chrome-extension/tests/text_input_store.test.js chrome-extension/tests/saved_page_parser.test.js`.
+- **Chrome extension** (`chrome-extension/`) - Manifest V3, plain JavaScript, no build step. The popup (`popup.html`, `popup.js`) is where the app user adds texts. The list logic and the file format live in `text_input_store.js`, the Google Translate page parsing in `saved_page_parser.js`. The sign-in and the upload to a public server live in `public_server.js`. These three are pure modules without Chrome APIs. Tests run with `node --test chrome-extension/tests/*.test.js`.
 - **Anki desktop import** (`src/ankify/anki_desktop/`, tool `import_deck_into_Anki_desktop`) - imports the finished deck and syncs it without starting Anki. It uses Anki's own library (`anki` from PyPI) in the version of the installed Anki, in a separate environment in `~/ankify/anki-library`. `runs_with_anki_library/` runs in that environment, so it must not import ankify. The AnkiWeb sync key must not get into logs or results. A full sync is always the user's decision in Anki. Never touch the real collection in tests, use scratch collections.
-- **TTS** (`src/ankify/tts/`) - `TTSManager` orchestrating Azure, AWS Polly, and Edge TTS providers. Edge TTS sometimes closes the connection without any audio. The `edge-tts` library repeats the request. Texts that still fail get no audio, the deck is built anyway, and the tool result lists the silent texts. The deck fails only when there is no audio at all. With Azure and AWS Polly, one failed text fails the whole deck.
+- **Deployment of the public server** (`deployment/`) - the image, the containers for the Hetzner machine and the script that creates the machine. `deployment/README.md` describes the steps. Every image is fixed by version and digest. All secrets are in one file on the machine. A new setting of the public server must also be added to `deployment/production/compose.yaml`, because each container gets only the settings that are listed there.
+- **TTS** (`src/ankify/tts/`) - `TTSManager` orchestrating Azure, AWS Polly, and Edge TTS providers. The code is async. The server creates one `TTSManager` at start. It owns the connections and the limit of parallel TTS requests for all decks together. Azure TTS uses the Azure REST API over `httpx`. Only the tests use the Azure Speech SDK. Edge TTS sometimes closes the connection without any audio. The `edge-tts` library repeats the request. Texts that still fail get no audio, the deck is built anyway, and the tool result lists the silent texts. The deck fails only when there is no audio at all. With Azure and AWS Polly, one failed text fails the whole deck.
 - **Anki** (`src/ankify/anki/`) - Deck creation with `genanki`
 - **Settings** (`src/ankify/settings.py`) - Pydantic configuration
 
@@ -37,6 +46,12 @@ uv lock --upgrade
 # Enable the pre-commit hook once per clone. It formats and lints the staged files under src/
 git config core.hooksPath .githooks
 
+# Start Postgres for the public server and for its tests. Without it these tests are skipped
+docker compose -f deployment/development/compose.yaml up -d --wait
+
+# Run the public server on http://localhost:8000/mcp. It needs the settings from .env.example
+uv run python -m ankify.mcp.ankify_public_server
+
 # Linting and formatting
 uv run ruff check src/
 uv run ruff format src/
@@ -50,17 +65,21 @@ uv run python -m pytest tests/ --ignore=tests/unit/tts/test_tts_providers.py
 
 The TTS provider test (`tests/unit/tts/test_tts_providers.py`) calls the real TTS
 services and Azure speech-to-text. It takes several minutes. On Linux it requires
-GStreamer, because Azure Speech SDK uses it to read MP3 audio. On macOS the test
+GStreamer, because the Azure Speech SDK of the test uses it to read MP3 audio. On macOS the test
 converts MP3 to PCM with `afconvert` and needs no extra install. The Azure Speech
 resource is on the free pricing tier F0, so the test repeats failed calls after a
 wait, see `tests/unit/tts/live_api_retries.py`.
 
-GitHub Actions has two workflows. `Tests` (`.github/workflows/test.yml`) runs
+GitHub Actions has two workflows for tests. `Tests` (`.github/workflows/test.yml`) runs
 format, lint and all tests except the TTS provider test on every push. `TTS
 provider test` (`.github/workflows/tts-provider-test.yml`) starts only when a push
 to `main` changes a path from the `paths` list in that file, once a week, and on a
 manual start. When the TTS code starts to depend on a new file outside `src/ankify/tts/`,
 add that file to the `paths` list.
+
+Two more workflows belong to the public server. `Build image` builds the container image
+after a push to `main`. `Deploy` starts one version on the machine. Only a person starts
+`Deploy`.
 
 ## Rules
 

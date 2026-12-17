@@ -1,7 +1,8 @@
 // The popup of the Ankify Sync extension: a text box, the list of added texts,
 // and the Google Translate status. The list is rendered from the array stored
 // under `textInput` in chrome.storage.local. Every change writes that array back
-// at once. The service worker (background.js) writes the file in ~/Downloads.
+// at once. The service worker (background.js) delivers it. The lines below the Google
+// Translate status are in public_server_panel.js.
 
 import {
   addText,
@@ -40,8 +41,8 @@ async function init() {
   render();
   renderStatus(state);
   input.focus();
-  // Opening the popup also syncs Google Translate. The file is written only
-  // when the saved list changed. "Sync now" always rewrites it.
+  // Opening the popup also syncs Google Translate. The list is delivered only
+  // when it changed. "Sync now" always delivers it.
   void requestSync(false);
 }
 
@@ -357,7 +358,7 @@ function renderStatus(state) {
   }
   writeError.hidden = !state.lastTextInputError;
   writeError.textContent = state.lastTextInputError
-    ? `Could not write the text file: ${state.lastTextInputError}`
+    ? `Could not deliver the texts: ${state.lastTextInputError}`
     : '';
 }
 
@@ -366,7 +367,7 @@ syncButton.addEventListener('click', () => void requestSync(true));
 /**
  * Asks the service worker to sync Google Translate. The result arrives through
  * the storage change listener above.
- * @param {boolean} force Rewrite the file also when nothing changed.
+ * @param {boolean} force Deliver the list also when nothing changed.
  */
 async function requestSync(force) {
   syncButton.disabled = true;

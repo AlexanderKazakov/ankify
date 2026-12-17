@@ -22,6 +22,21 @@ jobs:
       matrix:
         python-version: ["3.13"]
 
+    # The same image as in deployment/development/compose.yaml.
+    services:
+      postgres:
+        image: postgres:18.7-trixie@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
+        env:
+          POSTGRES_USER: ankify
+          POSTGRES_PASSWORD: ankify-development
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready --username ankify"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+
     steps:
       - uses: actions/checkout@v6
 
@@ -37,7 +52,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --locked --extra tts-edge --extra tts-aws --extra tts-azure --extra dev
+        run: uv sync --locked --extra tts-edge --extra tts-aws --extra tts-azure --extra public-server --extra dev
 
       - name: Format
         run: uv run --no-sync ruff format --check src/
@@ -46,4 +61,6 @@ jobs:
         run: uv run --no-sync ruff check src/
 
       - name: Tests
+        env:
+          ANKIFY__TEST__POSTGRES_URL: postgresql://ankify:ankify-development@127.0.0.1:5432/postgres
         run: uv run --no-sync pytest tests/ --ignore=tests/unit/tts/test_tts_providers.py

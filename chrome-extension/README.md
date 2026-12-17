@@ -1,7 +1,8 @@
 # Ankify Sync
 
-A Chrome extension that collects input for the Ankify MCP server and writes it
-to JSON files on your disk. It collects two things:
+A Chrome extension that collects input for the Ankify MCP server. It writes the
+input to JSON files on your disk for the local server, or sends it to a public
+Ankify server. It collects two things:
 
 - **Your own texts.** Paste or type any text into the extension popup, or select
   text on a web page and choose "Add to Ankify" in the right-click menu. A word,
@@ -37,6 +38,24 @@ and choose "Add to Ankify". The icon shows "+1" for a moment, or "+0" when the
 text was already in the list. The right-click menu is meant for a word, a phrase
 or a sentence. For a text with several paragraphs, paste it into the popup.
 
+## Public server
+
+By default the extension writes files for the local server. To use a public Ankify
+server instead, click "Use a public server" in the popup, enter its address and sign
+in. Chrome asks you to allow the access to this address.
+
+While the extension is connected, it sends its input to the public server and writes no
+files. Each upload replaces the earlier one from the same browser. A text that you delete
+in the popup also disappears from the server.
+
+"Disconnect" deletes everything that this browser sent to the server. Then the extension
+writes files for the local server again. The public server does not know what the local
+server returned before, and the other way round. So after a change the AI client can get
+old items as new ones.
+
+The server keeps the input of at most 10 browsers per account. The next one replaces the
+browser that sent nothing for the longest time.
+
 ## How the files are written
 
 Everything goes to the folder `ankify` in the Chrome download folder, normally
@@ -60,7 +79,8 @@ in the popup always replaces it.
 Each write shows Chrome's download bubble for a moment, then the entry is
 removed from the download list.
 
-The extension needs no setup beyond installing it. It never writes to Google.
+For the local server the extension needs no setup beyond installing it. It never writes
+to Google.
 
 ## Install
 
@@ -100,21 +120,26 @@ extension reads the default account of the profile.
 
 ## Files
 
-- `manifest.json` - permissions: `alarms`, `contextMenus`, `downloads`,
-  `storage`, and access to `https://translate.google.com/*`.
+- `manifest.json` - permissions: `alarms`, `contextMenus`, `downloads`, `identity`,
+  `storage`, and access to `https://translate.google.com/*`. The access to the address
+  of a public server is optional. Chrome asks for it when you connect.
 - `background.js` - the service worker: timer, Google Translate fetch, change
-  detection, right-click menu, file writing.
+  detection, right-click menu, file writing, connection with a public server.
 - `popup.html`, `popup.css`, `popup.js` - the popup.
+- `public_server_panel.js` - the part of the popup for the public server.
+- `public_server.js` - the sign-in on a public server and the requests to it. It
+  follows OAuth 2.1 with PKCE. No Chrome APIs.
 - `text_input_store.js` - pure functions for the text list and its file format.
   No Chrome APIs, so it is testable with Node.js.
 - `saved_page_parser.js` - pure functions that turn the Saved page HTML into the
   snapshot. No Chrome APIs.
-- `tests/` - tests for the two pure modules.
+- `tests/` - tests for the modules without Chrome APIs, and for `background.js` with
+  simulated Chrome functions.
 
 Run the tests with:
 
 ```bash
-node --test chrome-extension/tests/text_input_store.test.js chrome-extension/tests/saved_page_parser.test.js
+node --test chrome-extension/tests/*.test.js
 ```
 
 ## File formats

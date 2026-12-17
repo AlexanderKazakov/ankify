@@ -1,3 +1,4 @@
+import asyncio
 import unicodedata
 import warnings
 from decimal import Decimal
@@ -5,16 +6,10 @@ from difflib import SequenceMatcher
 
 import pytest
 
-from ankify.settings import ProviderAccessSettings
+from ankify.settings import ProviderAccessSettings, TTSVoiceOptions
 from ankify.tts.default_tts_configuration import DefaultTTSConfigurator
-from ankify.tts.tts_base import TTSSingleLanguageClient
-from ankify.tts.tts_cost_tracker import (
-    AWSPollyCostTracker,
-    AzureTTSCostTracker,
-    EdgeTTSCostTracker,
-    TTSCostTracker,
-)
-from ankify.tts.tts_manager import create_tts_single_language_client
+from ankify.tts.tts_cost_tracker import MultiProviderCostTracker
+from ankify.tts.tts_manager import create_tts_client
 from ankify.tts.tts_text_preprocessor import has_cjk
 
 from .live_api_retries import call_with_retries, wait_before_azure_tts_request
@@ -68,11 +63,6 @@ PROVIDERS = [
     "azure",
     "edge",
 ]
-TRACKER_BY_PROVIDER = {
-    "aws": AWSPollyCostTracker,
-    "azure": AzureTTSCostTracker,
-    "edge": EdgeTTSCostTracker,
-}
 
 # A TTS service returns slightly different audio for the same text in every call.
 # For a few phrases Azure speech-to-text then loses the last words in about
@@ -122,20 +112,27 @@ def _provider_access(
 
 
 def _synthesize(
-    client: TTSSingleLanguageClient,
     provider: str,
+    access: ProviderAccessSettings,
+    voice: TTSVoiceOptions,
     language: str,
     text: str,
-    cost_tracker: TTSCostTracker | None = None,
-) -> bytes | None:
+) -> bytes:
     """Call the real TTS service. Repeat the call after a wait when it fails."""
 
-    def synthesize_once() -> bytes | None:
+    async def synthesize_with_new_client() -> bytes:
+        # The connections of a client belong to one asyncio event loop, and every
+        # asyncio.run starts a new one.
+        client = create_tts_client(provider, access, max_parallel_requests=1)
+        try:
+            return await client.synthesize(text, voice)
+        finally:
+            await client.aclose()
+
+    def synthesize_once() -> bytes:
         if provider == "azure":
             wait_before_azure_tts_request()
-        entities: dict[str, bytes | None] = {text: None}
-        client.synthesize(entities, language, cost_tracker)
-        return entities[text]
+        return asyncio.run(synthesize_with_new_client())
 
     return call_with_retries(synthesize_once, description=f"TTS {provider} {language}")
 
@@ -155,11 +152,7 @@ def test_tts_provider_audio_transcribes_to_expected_text(
     AzureSTTHelper.require_mp3_support()
 
     config = DefaultTTSConfigurator(default_provider=provider).get_config(language)
-    client, resolved_provider = create_tts_single_language_client(
-        config, provider_access
-    )
-
-    assert resolved_provider == provider
+    assert config.provider == provider
 
     critical_ratio = 0.8
     if has_cjk(text):
@@ -167,13 +160,14 @@ def test_tts_provider_audio_transcribes_to_expected_text(
 
     for attempt in range(1, _ROUND_TRIP_ATTEMPTS + 1):
         try:
-            audio = _synthesize(client, provider, language, text)
+            audio = _synthesize(
+                provider, provider_access, config.options, language, text
+            )
         except Exception as exc:
             pytest.fail(
                 f"TTS failed: {provider} {language}: {type(exc).__name__}: {exc}",
                 pytrace=False,
             )
-        assert audio is not None
         assert isinstance(audio, bytes)
         assert len(audio) > 100
 
@@ -206,19 +200,15 @@ def test_tts_provider_audio_transcribes_to_expected_text(
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)
-def test_cost_tracker_records_usage(provider, request):
-    provider_access = _provider_access(provider, request)
+def test_cost_tracker_has_a_price_for_the_default_voice(provider, request):
+    access = _provider_access(provider, request)
     config = DefaultTTSConfigurator(default_provider=provider).get_config("english")
-    client, _ = create_tts_single_language_client(config, provider_access)
-    tracker = TRACKER_BY_PROVIDER[provider]()
+    client = create_tts_client(provider, access, max_parallel_requests=1)
+    tracker = MultiProviderCostTracker().get_tracker(provider)
 
-    _synthesize(client, provider, "english", "Hello world", tracker)
+    cost = tracker.calculate_cost("Hello world", client.price_category(config.options))
 
-    total_chars = sum(u.chars for u in tracker._usage.values())
-    total_cost = sum(u.cost for u in tracker._usage.values())
-
-    assert total_chars > 0
     if provider == "edge":
-        assert total_cost == Decimal("0.00")
+        assert cost == Decimal("0.00")
     else:
-        assert total_cost > Decimal("0.00")
+        assert cost > Decimal("0.00")

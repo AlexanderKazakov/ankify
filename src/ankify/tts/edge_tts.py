@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Awaitable, Callable, TYPE_CHECKING
 
@@ -58,6 +59,12 @@ class EdgeTTSSingleLanguageClient(TTSSingleLanguageClient):
             "Initializing Edge TTS client for voice id '%s'", language_settings.voice_id
         )
         self._language_settings = language_settings
+        # The failed texts in a row are counted over all calls of `synthesize`.
+        # `EdgeTTSAdapter` calls it once per text, from several threads at the same
+        # time, with one object per voice and deck.
+        self._failed_texts_lock = threading.Lock()
+        self._failed_in_a_row = 0
+        self._last_error: Exception | None = None
 
     def synthesize(
         self,
@@ -72,9 +79,10 @@ class EdgeTTSSingleLanguageClient(TTSSingleLanguageClient):
         )
 
         failures: dict[str, Exception] = {}
-        failed_in_a_row = 0
-        last_error: Exception | None = None
         for text in entities:
+            with self._failed_texts_lock:
+                failed_in_a_row = self._failed_in_a_row
+                last_error = self._last_error
             if failed_in_a_row >= _FAILED_TEXTS_BEFORE_GIVING_UP:
                 failures[text] = last_error
                 continue
@@ -91,10 +99,13 @@ class EdgeTTSSingleLanguageClient(TTSSingleLanguageClient):
                     type(e).__name__,
                     e,
                 )
-                failures[text] = last_error = e
-                failed_in_a_row += 1
+                failures[text] = e
+                with self._failed_texts_lock:
+                    self._last_error = e
+                    self._failed_in_a_row += 1
                 continue
-            failed_in_a_row = 0
+            with self._failed_texts_lock:
+                self._failed_in_a_row = 0
             if cost_tracker:
                 cost_tracker.track_usage(text, "free", language)
 

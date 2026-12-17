@@ -10,10 +10,12 @@ from edge_tts.exceptions import (
     NoAudioReceived,
 )
 
-from ankify.settings import TTSVoiceOptions
+from ankify.settings import ProviderAccessSettings, Text2SpeechSettings, TTSVoiceOptions
 from ankify.tts.edge_tts import EdgeTTSSingleLanguageClient
 from ankify.tts.tts_base import TextsWithoutAudioError
 from ankify.tts.tts_cost_tracker import EdgeTTSCostTracker
+from ankify.tts.tts_manager import NoAudioError, TTSManager
+from ankify.vocab_entry import VocabEntry
 
 
 class FakeEdgeService:
@@ -163,3 +165,96 @@ def test_an_error_in_the_configuration_is_not_hidden(service, client):
 
     with pytest.raises(ValueError, match="Invalid voice"):
         client.synthesize({"itching": None}, "english")
+
+
+# The tests below run Edge TTS the way the servers do: `TTSManager` sends one call
+# per text through `EdgeTTSAdapter`, and several calls run at the same time.
+
+
+def _manager(max_parallel_requests: int) -> TTSManager:
+    return TTSManager(
+        Text2SpeechSettings(
+            default_provider="edge", max_parallel_requests=max_parallel_requests
+        ),
+        ProviderAccessSettings(),
+    )
+
+
+def _notes_with_english_fronts(fronts: list[str]) -> list[VocabEntry]:
+    return [
+        VocabEntry(front, f"Wort {number}", "English", "German")
+        for number, front in enumerate(fronts)
+    ]
+
+
+async def test_manager_keeps_the_deck_when_one_text_is_dropped(service, tmp_path):
+    service.errors["itching"] = [ConnectionClosedBeforeAudio("dropped")]
+    entries = _notes_with_english_fronts(["itching", "selfish"])
+
+    await _manager(max_parallel_requests=8).synthesize(entries, tmp_path)
+
+    assert entries[0].front_audio is None
+    assert entries[0].back_audio.read_bytes() == b"audio of Wort 0"
+    assert entries[1].front_audio.read_bytes() == b"audio of selfish"
+    assert entries[1].back_audio.read_bytes() == b"audio of Wort 1"
+
+
+async def test_manager_counts_the_failed_texts_of_one_voice_over_all_calls(
+    service, tmp_path
+):
+    fronts = [f"text {number}" for number in range(30)]
+    service.errors = {
+        front: [ConnectionClosedBeforeAudio("dropped")] for front in fronts
+    }
+    entries = _notes_with_english_fronts(fronts)
+    manager = _manager(max_parallel_requests=1)
+
+    await manager.synthesize(entries, tmp_path)
+
+    requested_fronts = [text for text in service.requested_texts if text in fronts]
+    assert requested_fronts == fronts[:10]
+    retries = dict(service.requests)
+    assert retries["text 2"] > 0
+    assert retries["text 3"] == 0
+    assert all(entry.front_audio is None for entry in entries)
+    # The German voice has its own count, so every German text has audio.
+    assert all(entry.back_audio is not None for entry in entries)
+
+    # The next deck starts with a new count.
+    next_entries = _notes_with_english_fronts(["after"])
+    await manager.synthesize(next_entries, tmp_path)
+
+    assert next_entries[0].front_audio.read_bytes() == b"audio of after"
+    assert retries["text 2"] == dict(service.requests)["after"]
+
+
+async def test_manager_stops_the_requests_also_when_they_run_in_parallel(
+    service, tmp_path
+):
+    fronts = [f"text {number}" for number in range(60)]
+    service.errors = {
+        front: [ConnectionClosedBeforeAudio("dropped")] for front in fronts
+    }
+    entries = _notes_with_english_fronts(fronts)
+
+    await _manager(max_parallel_requests=8).synthesize(entries, tmp_path)
+
+    requested_fronts = [text for text in service.requested_texts if text in fronts]
+    # 10 failed texts, and at most 7 more requests that were already open.
+    assert 10 <= len(requested_fronts) <= 17
+    assert all(entry.front_audio is None for entry in entries)
+    assert all(entry.back_audio is not None for entry in entries)
+
+
+async def test_manager_fails_the_deck_when_edge_tts_gives_no_audio_at_all(
+    service, tmp_path
+):
+    entries = _notes_with_english_fronts(["itching", "selfish"])
+    service.errors = {
+        text: [ConnectionClosedBeforeAudio("dropped")]
+        for entry in entries
+        for text in (entry.front, entry.back)
+    }
+
+    with pytest.raises(NoAudioError, match="no audio at all.*dropped"):
+        await _manager(max_parallel_requests=8).synthesize(entries, tmp_path)

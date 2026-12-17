@@ -1,24 +1,39 @@
-import azure.cognitiveservices.speech as speechsdk
+from xml.sax.saxutils import quoteattr
+
+import httpx
 from tenacity import (
     retry,
-    stop_after_attempt,
-    wait_exponential,
     retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential_jitter,
 )
 
 from ..logging import get_logger
-from ..settings import TTSVoiceOptions, AzureProviderAccess
-from .tts_base import TTSSingleLanguageClient
-from .tts_cost_tracker import TTSCostTracker
+from ..settings import AzureProviderAccess, TTSVoiceOptions
+from .tts_base import TTSClient
 from .tts_text_preprocessor import (
-    has_vocabulary_separators,
+    count_chinese_characters,
     lang_code_from_voice_id,
     replace_separators_with_ssml_breaks,
 )
 
+# Too many requests, and errors on the side of Azure. A later attempt can pass.
+_TEMPORARY_ERROR_STATUS_CODES = {429, 500, 502, 503, 504}
 
-class AzureTTSSingleLanguageClient(TTSSingleLanguageClient):
-    """Azure Cognitive Services Speech TTS client for a single language."""
+
+class AzureTTSError(RuntimeError):
+    """Azure answered a TTS request without audio. A new attempt cannot help."""
+
+
+class AzureTTSTemporaryError(AzureTTSError):
+    """Azure is busy or has a problem. A new attempt can pass."""
+
+
+class AzureTTSClient(TTSClient):
+    """Azure Speech text-to-speech over the Azure REST API.
+
+    https://learn.microsoft.com/azure/ai-services/speech-service/rest-text-to-speech
+    """
 
     ssml_mapping = [
         ("/", "<break time='200ms'/>"),
@@ -26,132 +41,83 @@ class AzureTTSSingleLanguageClient(TTSSingleLanguageClient):
     ]
 
     @staticmethod
-    def possibly_preprocess_text_into_ssml(
-        text: str, voice_id: str
-    ) -> tuple[str, bool]:
+    def text_to_ssml(text: str, voice_id: str) -> str:
+        """The REST API accepts only SSML.
+
+        Slashes become medium pauses and semicolons become longer pauses.
         """
-        Semicolons are replaced with strong breaks, slashes are replaced with medium breaks.
-        Everything else is left as is, since it works fine as plain text.
-        If there are no characters that need to be replaced, the text is returned as is.
-        If there are characters that need to be replaced, the text is returned as SSML, XML-escaped.
-
-        Returns a tuple of (text, is_ssml).
-        """
-        if not has_vocabulary_separators(text):
-            return text, False
-
-        text = replace_separators_with_ssml_breaks(
-            text, AzureTTSSingleLanguageClient.ssml_mapping
-        )
-        lang_code = lang_code_from_voice_id(voice_id)
-
-        # Azure requires specific SSML format with voice element
-        ssml = (
+        content = AzureTTSClient._ssml_content(text)
+        return (
             '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" '
-            f'xml:lang="{lang_code}"><voice name="{voice_id}">{text}</voice></speak>'
+            f"xml:lang={quoteattr(lang_code_from_voice_id(voice_id))}>"
+            f"<voice name={quoteattr(voice_id)}>{content}</voice></speak>"
         )
-        return ssml, True
+
+    @staticmethod
+    def _ssml_content(text: str) -> str:
+        return replace_separators_with_ssml_breaks(text, AzureTTSClient.ssml_mapping)
 
     def __init__(
-        self, access_settings: AzureProviderAccess, language_settings: TTSVoiceOptions
-    ):
-        self.logger = get_logger("ankify.tts.azure")
-        self.logger.debug(
-            "Initializing Azure TTS client for voice id '%s'",
-            language_settings.voice_id,
-        )
-
-        speech_config = speechsdk.SpeechConfig(
-            subscription=access_settings.subscription_key.get_secret_value(),
-            region=access_settings.region,
-        )
-        # Set the output format to MP3
-        speech_config.set_speech_synthesis_output_format(
-            speechsdk.SpeechSynthesisOutputFormat.Audio16Khz32KBitRateMonoMp3
-        )
-
-        self._speech_config = speech_config
-        self._language_settings = language_settings
-
-    def synthesize(
         self,
-        entities: dict[str, bytes | None],
-        language: str,
-        cost_tracker: TTSCostTracker | None = None,
-    ) -> None:
-        self.logger.info(
-            "Synthesizing speech for %d entities, voice id '%s'",
-            len(entities),
-            self._language_settings.voice_id,
+        access_settings: AzureProviderAccess,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        """`transport` replaces the network in tests."""
+        self.logger = get_logger("ankify.tts.azure")
+        self._http = httpx.AsyncClient(
+            base_url=f"https://{access_settings.region}.tts.speech.microsoft.com",
+            headers={
+                "Ocp-Apim-Subscription-Key": (
+                    access_settings.subscription_key.get_secret_value()
+                ),
+                "Content-Type": "application/ssml+xml",
+                "X-Microsoft-OutputFormat": "audio-16khz-32kbitrate-mono-mp3",
+                "User-Agent": "Ankify",
+            },
+            timeout=httpx.Timeout(30, connect=10),
+            transport=transport,
         )
 
-        for text in entities:
-            entities[text] = self._synthesize_single(text, language, cost_tracker)
+    def price_category(self, voice: TTSVoiceOptions) -> str:
+        return "neural"
 
-    # 4 attempts with waits of 1, 2 and 4 seconds.
-    # The free Azure pricing tier answers 429 (too many requests) at irregular times.
-    # Most of these answers pass 1 or 2 seconds later, a few need more time.
+    def billable_characters(self, text: str) -> int:
+        """Azure bills the tags for pauses, and every Chinese character twice.
+
+        https://learn.microsoft.com/azure/ai-services/speech-service/text-to-speech#billable-characters
+        """
+        return len(self._ssml_content(text)) + count_chinese_characters(text)
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    # 6 attempts. The waits are about 1, 2, 4, 8 and 16 seconds plus up to 1 random
+    # second, so that parallel requests do not all start again in the same moment.
     @retry(
         reraise=True,
-        stop=stop_after_attempt(4),
-        wait=wait_exponential(),
-        retry=retry_if_exception_type((RuntimeError,)),
+        stop=stop_after_attempt(6),
+        wait=wait_exponential_jitter(initial=1, max=20, jitter=1),
+        retry=retry_if_exception_type((AzureTTSTemporaryError, httpx.TransportError)),
     )
-    def _synthesize_single(
-        self, text: str, language: str, cost_tracker: TTSCostTracker | None
-    ) -> bytes:
-        voice_id = self._language_settings.voice_id
-        prepared_text, is_ssml = self.possibly_preprocess_text_into_ssml(text, voice_id)
-
-        # Set the voice name on the config (needed for plain text synthesis)
-        self._speech_config.speech_synthesis_voice_name = voice_id
-
-        # Create a new synthesizer per call (thread-safe approach)
-        synthesizer = speechsdk.SpeechSynthesizer(
-            speech_config=self._speech_config,
-            audio_config=None,  # We want to get the audio data, not play it
+    async def synthesize(self, text: str, voice: TTSVoiceOptions) -> bytes:
+        response = await self._http.post(
+            "/cognitiveservices/v1",
+            content=self.text_to_ssml(text, voice.voice_id).encode("utf-8"),
         )
-
-        self.logger.debug(
-            "Calling Azure TTS: voice=%s is_ssml=%s text=%s",
-            voice_id,
-            is_ssml,
-            text[:50] + "..." if len(text) > 50 else text,
-        )
-
-        if is_ssml:
-            result = synthesizer.speak_ssml_async(prepared_text).get()
-        else:
-            result = synthesizer.speak_text_async(prepared_text).get()
-
-        if result.reason == speechsdk.ResultReason.SynthesizingAudioCompleted:
-            if cost_tracker:
-                # Track original text length for cost calculation
-                cost_tracker.track_usage(text, "neural", language)
-
-            return result.audio_data
-
-        elif result.reason == speechsdk.ResultReason.Canceled:
-            cancellation = result.cancellation_details
-            self.logger.error(
-                "Azure TTS synthesis canceled. reason=%s error_details=%s voice_id='%s' text='%s'",
-                cancellation.reason,
-                cancellation.error_details,
-                voice_id,
-                text,
+        if response.status_code in _TEMPORARY_ERROR_STATUS_CODES:
+            self.logger.warning(
+                "Azure TTS answered with status %d, voice '%s'",
+                response.status_code,
+                voice.voice_id,
             )
-            # Check if it's a connection/service error that should be retried
-            if cancellation.reason == speechsdk.CancellationReason.Error:
-                raise RuntimeError(
-                    f"Azure TTS synthesis failed: {cancellation.error_details}"
-                )
-            raise RuntimeError(f"Azure TTS synthesis canceled: {cancellation.reason}")
-
-        else:
-            self.logger.error(
-                "Azure TTS returned unexpected result. reason=%s voice_id='%s' text='%s'",
-                result.reason,
-                voice_id,
-                text,
+            raise AzureTTSTemporaryError(
+                f"Azure TTS answered with status {response.status_code}"
             )
-            raise RuntimeError(f"Azure TTS unexpected result: {result.reason}")
+        if response.status_code != 200:
+            raise AzureTTSError(
+                f"Azure TTS answered with status {response.status_code} "
+                f"{response.reason_phrase}"
+            )
+        if not response.content:
+            raise AzureTTSError("Azure TTS returned no audio")
+        return response.content

@@ -1,4 +1,4 @@
-from ankify.tts.aws_tts import AWSPollySingleLanguageClient
+from ankify.tts.aws_tts import AWSPollyClient
 from ankify.tts.edge_tts import EdgeTTSSingleLanguageClient
 from ankify.tts.tts_text_preprocessor import (
     has_cjk,
@@ -71,7 +71,7 @@ def test_lang_code_from_voice_id():
     assert lang_code_from_voice_id("fil-PH-AngeloNeural") == "fil-PH"
 
 def test_aws_uses_shared_ssml_preprocessing():
-    result = AWSPollySingleLanguageClient.possibly_preprocess_text_into_ssml("and/or; also")
+    result = AWSPollyClient.possibly_preprocess_text_into_ssml("and/or; also")
 
     assert result["TextType"] == "ssml"
     assert "<speak>" in result["Text"]

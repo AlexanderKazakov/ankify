@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..logging import get_logger
+from .answer_length import count_fitting
 from .files import TEXT_INPUT_FILE_PATTERN
 
 logger = get_logger(__name__)
@@ -50,6 +51,8 @@ class NewTextsResult:
     total_texts: int
     """Number of distinct texts across all text input files."""
     text_input_files: int
+    new_texts_left: int = 0
+    """Number of new texts that did not fit into this result. They stay new."""
 
 
 def read_text_input_file(path: Path) -> list[InputText]:
@@ -58,7 +61,13 @@ def read_text_input_file(path: Path) -> list[InputText]:
         content = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise TextInputError(f"Cannot read text input file {path}: {e}") from e
+    texts = parse_text_input(content, path)
+    logger.info("Read %d texts from %s", len(texts), path)
+    return texts
 
+
+def parse_text_input(content: object, path: Path | str) -> list[InputText]:
+    """Reads the decoded JSON of a text input file. `path` is named in the errors."""
     if not isinstance(content, dict):
         raise TextInputError(f"Text input file {path} does not contain a JSON object")
     if content.get("schema") != TEXT_INPUT_SCHEMA_VERSION:
@@ -87,7 +96,6 @@ def read_text_input_file(path: Path) -> list[InputText]:
                 edited_at=edited_at if isinstance(edited_at, str) else None,
             )
         )
-    logger.info("Read %d texts from %s", len(texts), path)
     return texts
 
 
@@ -159,35 +167,29 @@ def save_processed_texts(path: Path, processed: ProcessedTexts) -> None:
     )
 
 
-def take_new_texts(
-    directory: Path,
-    processed_file: Path | None = None,
-) -> NewTextsResult:
-    """Returns the texts that were not returned before, and marks them as returned.
+def select_new_texts(
+    files: dict[str, list[InputText]],
+    processed: ProcessedTexts,
+    max_characters: int | None = None,
+) -> tuple[NewTextsResult, ProcessedTexts]:
+    """Returns the texts that are in no group of `processed`, and the new groups.
 
-    Steps, in this order:
-    1. Read all text input files. Without files, return an empty result and leave
-       the processed texts untouched.
-    2. Select the texts that are in no group of the processed texts.
-    3. Replace the group of every text input file that is present with the texts
-       the file holds now. This marks the selected texts as returned and forgets
-       the texts the app user deleted in that profile. Groups of files that are
-       not present stay as they are. Save.
+    The new group of every file holds the texts that the file holds now. This marks the
+    returned texts and forgets the texts the app user deleted in that profile. Groups
+    without a file stay as they are.
+
+    With `max_characters` only the oldest new texts that fit are returned. The other
+    ones are not marked.
     """
-    processed_file = processed_file or PROCESSED_TEXTS_FILE
-
-    files = read_all_text_input_files(directory)
-    if not files:
-        logger.info(
-            "No text input files matching %s in %s", TEXT_INPUT_FILE_PATTERN, directory
-        )
-        return NewTextsResult(new_texts=[], total_texts=0, text_input_files=0)
     texts = merge_text_input_files(files)
-
-    processed = load_processed_texts(processed_file)
     processed_before: set[str] = set().union(*processed.values())
     new_texts = [item for item in texts if item.text not in processed_before]
+    fitting = count_fitting(
+        [_length_in_list(item) for item in new_texts], max_characters
+    )
+    left = {item.text for item in new_texts[fitting:]}
 
+    processed_after = dict(processed)
     for file_name, items in files.items():
         current = {item.text for item in items}
         dropped = processed.get(file_name, set()) - current
@@ -197,8 +199,7 @@ def take_new_texts(
                 len(dropped),
                 file_name,
             )
-        processed[file_name] = current
-    save_processed_texts(processed_file, processed)
+        processed_after[file_name] = current - left
 
     logger.info(
         "%d texts in %d text input files, %d of them new",
@@ -206,9 +207,42 @@ def take_new_texts(
         len(files),
         len(new_texts),
     )
-    return NewTextsResult(
-        new_texts=new_texts, total_texts=len(texts), text_input_files=len(files)
+    result = NewTextsResult(
+        new_texts=new_texts[:fitting],
+        total_texts=len(texts),
+        text_input_files=len(files),
+        new_texts_left=len(left),
     )
+    return result, processed_after
+
+
+def take_new_texts(
+    directory: Path,
+    processed_file: Path | None = None,
+) -> NewTextsResult:
+    """Returns the texts that were not returned before, and marks them as returned.
+
+    Without text input files the result is empty, and the processed texts stay as they
+    are.
+    """
+    processed_file = processed_file or PROCESSED_TEXTS_FILE
+
+    files = read_all_text_input_files(directory)
+    if not files:
+        logger.info(
+            "No text input files matching %s in %s", TEXT_INPUT_FILE_PATTERN, directory
+        )
+        return NewTextsResult(new_texts=[], total_texts=0, text_input_files=0)
+
+    result, processed = select_new_texts(files, load_processed_texts(processed_file))
+    save_processed_texts(processed_file, processed)
+    return result
+
+
+def _length_in_list(item: InputText) -> int:
+    """At most this many characters does the text take in format_markdown_list."""
+    # The number or the indentation, and the line break, for numbers below 100,000.
+    return len(item.text) + 8 * max(len(item.text.splitlines()), 1)
 
 
 def format_markdown_list(texts: list[InputText]) -> str:

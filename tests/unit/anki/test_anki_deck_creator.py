@@ -241,7 +241,10 @@ class TestAnkiDeckCreatorPackaging:
         mock_deck = mocker.MagicMock()
         mock_package = mocker.MagicMock()
         mock_genanki.Deck.return_value = mock_deck
-        mock_genanki.Package.return_value = mock_package
+        mocker.patch(
+            "ankify.anki.anki_deck_creator._PackageWithoutLeftovers",
+            return_value=mock_package,
+        )
         mock_genanki.Note = mocker.MagicMock()
         mock_genanki.Model = mocker.MagicMock()
 

@@ -220,3 +220,41 @@ textarea:focus {
   color: var(--text-muted);
   cursor: default;
 }
+
+.server-form {
+  padding: 8px 12px 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--bg-muted);
+}
+
+.server-form input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  outline: none;
+}
+
+.server-form input[hidden] {
+  display: none;
+}
+
+.server-form input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.server-form-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 8px;
+}

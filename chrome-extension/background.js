@@ -8,51 +8,71 @@
 // - text-input-<install id>.json: the texts the app user adds in the popup or
 //   through the right-click menu. The popup stores them in chrome.storage.local,
 //   and this worker writes the file 1.5 seconds after the last change.
+//
+// When the app user connected the extension with a public Ankify server, the worker
+// uploads the same JSON to that server and writes no files.
 // See README.md in this folder.
 
+import { SignInNeededError, normalizeServerUrl, sendToServer, signIn } from './public_server.js';
 import { buildSnapshot } from './saved_page_parser.js';
 import { addText, buildTextInputFile, sanitizeRows } from './text_input_store.js';
 
 const SAVED_PAGE_URL = 'https://translate.google.com/saved';
 const ALARM_NAME = 'sync-saved-phrases';
 const SYNC_PERIOD_MINUTES = 15;
+// The kinds of input. They are a part of the file names and of the upload addresses.
+const GOOGLE_TRANSLATE = 'google-translate';
+const TEXT_INPUT = 'text-input';
 // Relative to the Chrome download directory. Chrome creates the folder.
-const GOOGLE_TRANSLATE_FILE_PREFIX = 'ankify/google-translate-';
-const TEXT_INPUT_FILE_PREFIX = 'ankify/text-input-';
+const FILES_FOLDER = 'ankify';
 const DOWNLOAD_TIMEOUT_MS = 30_000;
 const TEXT_INPUT_WRITE_DELAY_MS = 1500;
 const MENU_ITEM_ID = 'add-text';
 const BADGE_FLASH_MS = 2000;
 
+// Chrome can stop this worker during a sign-in. Then nothing is busy after the restart.
+void chrome.storage.local.set({ publicServerBusy: false });
+
 chrome.runtime.onInstalled.addListener(() => {
   void ensureAlarm();
   void ensureContextMenu();
   void sync({ force: true });
-  void writeTextInputFileIfChanged();
+  void deliverTextInputIfChanged();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   void ensureAlarm();
   void sync({ force: false });
-  void writeTextInputFileIfChanged();
+  void deliverTextInputIfChanged();
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === ALARM_NAME) {
     void sync({ force: false });
-    void writeTextInputFileIfChanged();
+    void deliverTextInputIfChanged();
   }
 });
 
 // A click on the icon opens the popup. The popup asks for a sync when it opens
-// and when "Sync now" is clicked.
+// and when "Sync now" is clicked. It also starts the connection with a public server.
+const MESSAGE_HANDLERS = {
+  'sync-google-translate': (message) => sync({ force: Boolean(message.force) }),
+  'connect-public-server': () => connectPendingPublicServer(),
+  'disconnect-public-server': () => disconnectPublicServer(),
+};
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message && message.type === 'sync-google-translate') {
-    sync({ force: Boolean(message.force) }).then(() => sendResponse({ done: true }));
-    return true;
+  const handler = message && MESSAGE_HANDLERS[message.type];
+  if (!handler) {
+    return false;
   }
-  return false;
+  handler(message).then(() => sendResponse({ done: true }));
+  return true;
 });
+
+// Chrome can close the popup while it asks the app user for the permission. Then the
+// popup cannot send its message, and this listener continues.
+chrome.permissions.onAdded.addListener(() => void connectPendingPublicServer());
 
 chrome.contextMenus.onClicked.addListener((info) => {
   if (info.menuItemId === MENU_ITEM_ID && typeof info.selectionText === 'string') {
@@ -60,12 +80,12 @@ chrome.contextMenus.onClicked.addListener((info) => {
   }
 });
 
-// The popup changes the stored texts. Write the file a moment after the last change.
+// The popup changes the stored texts. Deliver them a moment after the last change.
 let textInputWriteTimer;
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.textInput) {
     clearTimeout(textInputWriteTimer);
-    textInputWriteTimer = setTimeout(() => void writeTextInputFileIfChanged(), TEXT_INPUT_WRITE_DELAY_MS);
+    textInputWriteTimer = setTimeout(() => void deliverTextInputIfChanged(), TEXT_INPUT_WRITE_DELAY_MS);
   }
 });
 
@@ -104,10 +124,9 @@ async function addSelectedText(selectionText) {
 }
 
 /**
- * Writes ~/Downloads/ankify/text-input-<install id>.json when the stored texts
- * differ from the content written last time.
+ * Delivers the stored texts when they differ from the texts delivered last time.
  */
-async function writeTextInputFileIfChanged() {
+async function deliverTextInputIfChanged() {
   try {
     const { textInput, lastTextInputJson } = await chrome.storage.local.get([
       'textInput',
@@ -119,8 +138,7 @@ async function writeTextInputFileIfChanged() {
       return;
     }
     const file = buildTextInputFile(rows);
-    const installId = await getInstallId();
-    await writeJsonFile(`${TEXT_INPUT_FILE_PREFIX}${installId}.json`, file);
+    await deliver(TEXT_INPUT, file);
     await chrome.storage.local.set({
       lastTextInputJson: rowsJson,
       lastTextInputWriteAt: file.written_at,
@@ -135,7 +153,7 @@ async function writeTextInputFileIfChanged() {
 // Google Translate
 
 /**
- * One sync run. `force` writes the file even when nothing changed.
+ * One sync run. `force` delivers the list even when nothing changed.
  * @param {{force: boolean}} options
  */
 async function sync({ force }) {
@@ -147,8 +165,7 @@ async function sync({ force }) {
     const changed = rowsJson !== state.lastRowsJson;
 
     if (changed || force) {
-      const installId = await getInstallId();
-      await writeJsonFile(`${GOOGLE_TRANSLATE_FILE_PREFIX}${installId}.json`, snapshot);
+      await deliver(GOOGLE_TRANSLATE, snapshot);
       await chrome.storage.local.set({
         lastRowsJson: rowsJson,
         lastWriteAt: snapshot.fetched_at,
@@ -191,7 +208,120 @@ async function fetchSavedPage() {
   return response.text();
 }
 
+// Public server
+
+// The tasks for the public server run one after the other. One reason is that each
+// refresh token works one time.
+let lastServerTask = Promise.resolve();
+
+/**
+ * @template T
+ * @param {() => Promise<T>} task
+ * @returns {Promise<T>}
+ */
+function afterOtherServerTasks(task) {
+  const result = lastServerTask.then(task);
+  lastServerTask = result.catch(() => {});
+  return result;
+}
+
+/**
+ * Connects with the server whose address the popup stored. The popup and the listener
+ * for new permissions both call this. Only the first call finds the address.
+ */
+async function connectPendingPublicServer() {
+  const pendingPublicServerUrl = await afterOtherServerTasks(async () => {
+    const stored = await chrome.storage.local.get(['pendingPublicServerUrl']);
+    await chrome.storage.local.remove(['pendingPublicServerUrl']);
+    return stored.pendingPublicServerUrl;
+  });
+  if (!pendingPublicServerUrl) {
+    return;
+  }
+  await changePublicServer(async () => {
+    const connection = await signIn({
+      serverUrl: normalizeServerUrl(pendingPublicServerUrl),
+      redirectUrl: chrome.identity.getRedirectURL(),
+      openSignInPage: (url) => chrome.identity.launchWebAuthFlow({ url, interactive: true }),
+    });
+    await afterOtherServerTasks(async () => {
+      // The first upload shows whether the server accepts this account.
+      const { textInput } = await chrome.storage.local.get(['textInput']);
+      const path = `/extension-input/${await getInstallId()}/${TEXT_INPUT}`;
+      const file = buildTextInputFile(sanitizeRows(textInput));
+      let checkedConnection = connection;
+      await sendToServer(connection, path, { method: 'PUT', json: file }, async (newConnection) => {
+        checkedConnection = newConnection;
+      });
+      await savePublicServer(checkedConnection);
+    });
+  });
+}
+
+/** Deletes the uploaded input from the server and forgets the connection. */
+async function disconnectPublicServer() {
+  await changePublicServer(() =>
+    afterOtherServerTasks(async () => {
+      const { publicServer } = await chrome.storage.local.get(['publicServer']);
+      if (publicServer) {
+        const path = `/extension-input/${await getInstallId()}`;
+        await sendToServer(publicServer, path, { method: 'DELETE' }, savePublicServer);
+        await chrome.storage.local.remove(['publicServer']);
+      }
+    }),
+  );
+}
+
+/**
+ * Runs `change`. Afterwards everything is delivered again, to the new place.
+ * @param {() => Promise<void>} change
+ */
+async function changePublicServer(change) {
+  await chrome.storage.local.set({ publicServerBusy: true, publicServerError: null });
+  try {
+    await change();
+    await chrome.storage.local.remove(['lastRowsJson', 'lastTextInputJson']);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await chrome.storage.local.set({ publicServerError: message });
+  }
+  await chrome.storage.local.set({ publicServerBusy: false });
+  await deliverTextInputIfChanged();
+  await sync({ force: false });
+}
+
+async function savePublicServer(publicServer) {
+  await chrome.storage.local.set({ publicServer });
+}
+
 // Shared
+
+/**
+ * Uploads the input to the connected public server. Without a connection it writes
+ * the file ~/Downloads/ankify/<kind>-<install id>.json.
+ * @param {string} kind
+ * @param {object} content
+ */
+async function deliver(kind, content) {
+  const installId = await getInstallId();
+  await afterOtherServerTasks(async () => {
+    const { publicServer } = await chrome.storage.local.get(['publicServer']);
+    if (publicServer) {
+      const path = `/extension-input/${installId}/${kind}`;
+      try {
+        await sendToServer(publicServer, path, { method: 'PUT', json: content }, savePublicServer);
+      } catch (error) {
+        if (error instanceof SignInNeededError) {
+          // With this error the popup offers "Sign in again".
+          await chrome.storage.local.set({ publicServerError: error.message });
+        }
+        throw error;
+      }
+    } else {
+      await writeJsonFile(`${FILES_FOLDER}/${kind}-${installId}.json`, content);
+    }
+  });
+}
 
 async function getInstallId() {
   const { installId } = await chrome.storage.local.get(['installId']);

@@ -17,6 +17,22 @@
     <span class="spacer"></span>
     <button id="sync" type="button" class="link">Sync now</button>
   </div>
+  <div class="footer">
+    <span id="server-status" class="status"></span>
+    <span class="spacer"></span>
+    <button id="server-sign-in" type="button" class="link" hidden>Sign in again</button>
+    <button id="server-action" type="button" class="link" hidden></button>
+  </div>
+  <form id="server-form" class="server-form" hidden>
+    <label id="server-form-label" for="server-url"></label>
+    <input id="server-url" type="text" placeholder="mcp.example.com" autocomplete="off" spellcheck="false">
+    <div class="server-form-buttons">
+      <button id="server-cancel" type="button" class="link">Cancel</button>
+      <button id="server-confirm" type="submit" class="link"></button>
+    </div>
+  </form>
+  <div id="server-error" class="write-error" hidden></div>
   <script type="module" src="popup.js"></script>
+  <script type="module" src="public_server_panel.js"></script>
 </body>
 </html>

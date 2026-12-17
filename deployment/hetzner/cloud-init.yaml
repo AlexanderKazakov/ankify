@@ -1,0 +1,76 @@
+#cloud-config
+# Sets up the machine at its first start. create-server.sh replaces DEPLOY_PUBLIC_KEY.
+# The log on the machine: /var/log/cloud-init-output.log
+
+users:
+  # The administrator is root, with the SSH key that create-server.sh names.
+  - default
+  # GitHub Actions uses this account. "restrict" forbids tunnels and a terminal.
+  - name: deploy
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - restrict DEPLOY_PUBLIC_KEY
+
+ssh_pwauth: false
+
+write_files:
+  - path: /etc/docker/daemon.json
+    content: |
+      {"log-driver": "local"}
+  - path: /root/set-up-ankify.sh
+    permissions: "0700"
+    content: |
+      #!/usr/bin/env bash
+      set -euxo pipefail
+
+      # The key that signs the Docker packages. Its fingerprint is from
+      # https://docs.docker.com/engine/install/ubuntu/
+      install --directory --mode=0755 /etc/apt/keyrings
+      curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+      chmod 0644 /etc/apt/keyrings/docker.asc
+      gpg --show-keys --with-colons /etc/apt/keyrings/docker.asc \
+          | grep --quiet "^fpr:::::::::9DC858229FC7DD38854AE2D88D81803C0EBFCD88:"
+      # Only now: apt refuses a package source without its key.
+      printf '%s\n' \
+          "Types: deb" \
+          "URIs: https://download.docker.com/linux/ubuntu" \
+          "Suites: noble" \
+          "Components: stable" \
+          "Signed-By: /etc/apt/keyrings/docker.asc" \
+          > /etc/apt/sources.list.d/docker.sources
+
+      # Ubuntu installs its own security updates by itself. It does not update the
+      # Docker packages. New versions are written here and installed by hand.
+      apt-get update
+      apt-get install --yes --no-install-recommends \
+          docker-ce=5:29.10.2-1~ubuntu.24.04~noble \
+          docker-ce-cli=5:29.10.2-1~ubuntu.24.04~noble \
+          containerd.io=2.4.3-1~ubuntu.24.04~noble \
+          docker-compose-plugin=5.8.1-1~ubuntu.24.04~noble
+      usermod --append --groups docker deploy
+
+      install --directory --owner=deploy --group=deploy --mode=0750 /opt/ankify
+      if [ ! -e /opt/ankify/secrets.env ]; then
+          install --owner=deploy --group=deploy --mode=0600 /dev/null /opt/ankify/secrets.env
+          {
+              echo "ANKIFY__DEPLOYMENT__DOMAIN="
+              set +x
+              echo "ANKIFY__DEPLOYMENT__POSTGRES_PASSWORD=$(openssl rand -hex 32)"
+              set -x
+              echo "ANKIFY__PROVIDERS__AZURE__SUBSCRIPTION_KEY="
+              echo "ANKIFY__PROVIDERS__AZURE__REGION=westeurope"
+              echo "ANKIFY__SIGN_IN__GOOGLE_CLIENT_ID="
+              echo "ANKIFY__SIGN_IN__GOOGLE_CLIENT_SECRET="
+              echo "ANKIFY__SIGN_IN__ALLOWED_EMAILS="
+          } >> /opt/ankify/secrets.env
+      fi
+
+packages:
+  - ca-certificates
+  - curl
+  - gnupg
+  - openssl
+
+runcmd:
+  - /root/set-up-ankify.sh

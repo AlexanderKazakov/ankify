@@ -18,6 +18,7 @@ from importlib import resources
 from pathlib import Path
 
 from ..logging import get_logger
+from .answer_length import count_fitting
 from .files import GOOGLE_TRANSLATE_FILE_PATTERN
 
 logger = get_logger(__name__)
@@ -64,6 +65,8 @@ class NewPhrasesResult:
     total_saved: int
     """Number of distinct phrases across all snapshot files."""
     snapshot_files: int
+    new_phrases_left: int = 0
+    """Number of new phrases that did not fit into this result. They stay new."""
 
 
 def read_snapshot_file(path: Path) -> list[SavedPhrase]:
@@ -72,7 +75,13 @@ def read_snapshot_file(path: Path) -> list[SavedPhrase]:
         snapshot = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise SnapshotError(f"Cannot read snapshot file {path}: {e}") from e
+    phrases = parse_snapshot(snapshot, path)
+    logger.info("Read %d saved phrases from %s", len(phrases), path)
+    return phrases
 
+
+def parse_snapshot(snapshot: object, path: Path | str) -> list[SavedPhrase]:
+    """Reads the decoded JSON of a snapshot file. `path` is named in the errors."""
     if not isinstance(snapshot, dict):
         raise SnapshotError(f"Snapshot file {path} does not contain a JSON object")
     if snapshot.get("schema") != SNAPSHOT_SCHEMA_VERSION:
@@ -106,7 +115,6 @@ def read_snapshot_file(path: Path) -> list[SavedPhrase]:
                 f"Snapshot file {path}: row {index} has no text field {e}"
             ) from e
         phrases.append(phrase)
-    logger.info("Read %d saved phrases from %s", len(phrases), path)
     return phrases
 
 
@@ -190,20 +198,64 @@ def save_processed_keys(path: Path, processed: ProcessedKeys) -> None:
     )
 
 
+def select_new_phrases(
+    snapshots: dict[str, list[SavedPhrase]],
+    processed: ProcessedKeys,
+    max_characters: int | None = None,
+) -> tuple[NewPhrasesResult, ProcessedKeys]:
+    """Returns the phrases that are in no group of `processed`, and the new groups.
+
+    The new group of every snapshot holds the phrases that the snapshot holds now. This
+    marks the returned phrases and forgets the phrases the app user removed from that
+    account. Groups without a snapshot stay as they are.
+
+    With `max_characters` only the oldest new phrases that fit are returned. The other
+    ones are not marked.
+    """
+    saved = merge_snapshots(snapshots)
+    processed_before: set[PhraseKey] = set().union(*processed.values())
+    new_phrases = [phrase for phrase in saved if phrase.key not in processed_before]
+    fitting = count_fitting(
+        [len(_markdown_row(phrase)) + 1 for phrase in new_phrases],
+        max_characters,
+    )
+    left = {phrase.key for phrase in new_phrases[fitting:]}
+
+    processed_after = dict(processed)
+    for file_name, phrases in snapshots.items():
+        keys = {phrase.key for phrase in phrases}
+        dropped = processed.get(file_name, set()) - keys
+        if dropped:
+            logger.info(
+                "Dropped %d processed phrases that are no longer in %s",
+                len(dropped),
+                file_name,
+            )
+        processed_after[file_name] = keys - left
+
+    logger.info(
+        "%d saved phrases in %d snapshot files, %d of them new",
+        len(saved),
+        len(snapshots),
+        len(new_phrases),
+    )
+    result = NewPhrasesResult(
+        new_phrases=new_phrases[:fitting],
+        total_saved=len(saved),
+        snapshot_files=len(snapshots),
+        new_phrases_left=len(left),
+    )
+    return result, processed_after
+
+
 def take_new_phrases(
     snapshots_directory: Path,
     processed_file: Path | None = None,
 ) -> NewPhrasesResult:
     """Returns the saved phrases that were not returned before, and marks them as returned.
 
-    Steps, in this order:
-    1. Read all snapshot files. Without files, return an empty result and leave
-       the processed phrases untouched.
-    2. Select the phrases that are in no group of the processed phrases.
-    3. Replace the group of every snapshot file that is present with the phrases
-       the file holds now. This marks the selected phrases as returned and forgets
-       the phrases the app user removed from that account. Groups of files that
-       are not present stay as they are. Save.
+    Without snapshot files the result is empty, and the processed phrases stay as they
+    are.
     """
     processed_file = processed_file or PROCESSED_PHRASES_FILE
 
@@ -215,35 +267,12 @@ def take_new_phrases(
             snapshots_directory,
         )
         return NewPhrasesResult(new_phrases=[], total_saved=0, snapshot_files=0)
-    saved = merge_snapshots(snapshots)
 
-    processed = load_processed_keys(processed_file)
-    processed_before: set[PhraseKey] = set().union(*processed.values())
-    new_phrases = [phrase for phrase in saved if phrase.key not in processed_before]
-
-    for file_name, phrases in snapshots.items():
-        keys = {phrase.key for phrase in phrases}
-        dropped = processed.get(file_name, set()) - keys
-        if dropped:
-            logger.info(
-                "Dropped %d processed phrases that are no longer in %s",
-                len(dropped),
-                file_name,
-            )
-        processed[file_name] = keys
+    result, processed = select_new_phrases(
+        snapshots, load_processed_keys(processed_file)
+    )
     save_processed_keys(processed_file, processed)
-
-    logger.info(
-        "%d saved phrases in %d snapshot files, %d of them new",
-        len(saved),
-        len(snapshots),
-        len(new_phrases),
-    )
-    return NewPhrasesResult(
-        new_phrases=new_phrases,
-        total_saved=len(saved),
-        snapshot_files=len(snapshots),
-    )
+    return result
 
 
 _language_names: dict[str, str] | None = None
@@ -290,21 +319,18 @@ def format_markdown_table(phrases: list[SavedPhrase]) -> str:
         "| Source language | Target language | Source text | Target text |",
         "|---|---|---|---|",
     ]
-    for phrase in phrases:
-        lines.append(
-            "| "
-            + " | ".join(
-                _markdown_cell(cell)
-                for cell in (
-                    language_name(phrase.source_language),
-                    language_name(phrase.target_language),
-                    phrase.source_text,
-                    phrase.target_text,
-                )
-            )
-            + " |"
-        )
+    lines.extend(_markdown_row(phrase) for phrase in phrases)
     return "\n".join(lines)
+
+
+def _markdown_row(phrase: SavedPhrase) -> str:
+    cells = (
+        language_name(phrase.source_language),
+        language_name(phrase.target_language),
+        phrase.source_text,
+        phrase.target_text,
+    )
+    return "| " + " | ".join(_markdown_cell(cell) for cell in cells) + " |"
 
 
 def _markdown_cell(text: str) -> str:

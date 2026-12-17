@@ -1,25 +1,27 @@
+import asyncio
+from contextlib import closing
+
 import boto3
 from botocore.client import BaseClient
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from tenacity import (
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
 )
-from contextlib import closing
 
 from ..logging import get_logger
-from ..settings import TTSVoiceOptions, AWSProviderAccess
-from .tts_base import TTSSingleLanguageClient
-from .tts_cost_tracker import TTSCostTracker
+from ..settings import AWSProviderAccess, TTSVoiceOptions
+from .tts_base import TTSClient
 from .tts_text_preprocessor import (
     has_vocabulary_separators,
     replace_separators_with_ssml_breaks,
 )
 
 
-class AWSPollySingleLanguageClient(TTSSingleLanguageClient):
+class AWSPollyClient(TTSClient):
     ssml_mapping = [
         ("/", "<break time='100ms'/>"),
         (";", "<break time='200ms'/>"),
@@ -41,51 +43,29 @@ class AWSPollySingleLanguageClient(TTSSingleLanguageClient):
         return {
             "Text": (
                 "<speak>"
-                f"{replace_separators_with_ssml_breaks(text, AWSPollySingleLanguageClient.ssml_mapping)}"
+                f"{replace_separators_with_ssml_breaks(text, AWSPollyClient.ssml_mapping)}"
                 "</speak>"
             ),
             "TextType": "ssml",
         }
 
-    def __init__(
-        self, access_settings: AWSProviderAccess, language_settings: TTSVoiceOptions
-    ):
+    def __init__(self, access_settings: AWSProviderAccess, max_connections: int):
         self.logger = get_logger("ankify.tts.aws")
-        self.logger.debug(
-            "Initializing AWS Polly client for voice id '%s' and engine '%s'",
-            language_settings.voice_id,
-            language_settings.engine,
+        session = boto3.Session(
+            aws_access_key_id=access_settings.access_key_id.get_secret_value(),
+            aws_secret_access_key=access_settings.secret_access_key.get_secret_value(),
+            region_name=access_settings.region,
+        )
+        # A boto3 client can be used from several threads at the same time.
+        self._client: BaseClient = session.client(
+            "polly", config=Config(max_pool_connections=max_connections)
         )
 
-        session_kwargs: dict[str, str] = {}
-        session_kwargs["aws_access_key_id"] = (
-            access_settings.access_key_id.get_secret_value()
-        )
-        session_kwargs["aws_secret_access_key"] = (
-            access_settings.secret_access_key.get_secret_value()
-        )
-        session_kwargs["region_name"] = access_settings.region
-        session = boto3.Session(**session_kwargs)
-        self._client: BaseClient = session.client("polly")
+    def price_category(self, voice: TTSVoiceOptions) -> str | None:
+        return voice.engine
 
-        self._language_settings = language_settings
-
-    def synthesize(
-        self,
-        entities: dict[str, bytes | None],
-        language: str,
-        cost_tracker: TTSCostTracker | None = None,
-    ) -> None:
-        self.logger.info(
-            "Synthesizing speech for %d entities, voice id '%s', engine '%s'",
-            len(entities),
-            self._language_settings.voice_id,
-            self._language_settings.engine,
-        )
-
-        # TODO: batching
-        for text in entities:
-            entities[text] = self._synthesize_single(text, language, cost_tracker)
+    async def aclose(self) -> None:
+        self._client.close()
 
     @retry(
         reraise=True,
@@ -93,29 +73,19 @@ class AWSPollySingleLanguageClient(TTSSingleLanguageClient):
         wait=wait_exponential(),
         retry=retry_if_exception_type((BotoCoreError, ClientError)),
     )
-    def _synthesize_single(
-        self, text: str, language: str, cost_tracker: TTSCostTracker | None
-    ) -> bytes:
-        params = self.possibly_preprocess_text_into_ssml(text)
-        response = self._client.synthesize_speech(
-            **params,
-            OutputFormat="mp3",
-            VoiceId=self._language_settings.voice_id,
-            Engine=self._language_settings.engine,
-        )
-        if cost_tracker:
-            cost_tracker.track_usage(text, self._language_settings.engine, language)
+    async def synthesize(self, text: str, voice: TTSVoiceOptions) -> bytes:
+        # boto3 blocks the thread while it waits for the network.
+        return await asyncio.to_thread(self._synthesize_blocking, text, voice)
 
-        if "AudioStream" not in response or response["AudioStream"] is None:
-            self.logger.error(
-                "Polly response missing AudioStream. voice_id='%s' engine='%s' text='%s'",
-                self._language_settings.voice_id,
-                self._language_settings.engine,
-                text,
-            )
+    def _synthesize_blocking(self, text: str, voice: TTSVoiceOptions) -> bytes:
+        response = self._client.synthesize_speech(
+            **self.possibly_preprocess_text_into_ssml(text),
+            OutputFormat="mp3",
+            VoiceId=voice.voice_id,
+            Engine=voice.engine,
+        )
+        if response.get("AudioStream") is None:
             raise RuntimeError("Polly response did not contain AudioStream")
 
         with closing(response["AudioStream"]) as stream:
-            audio_bytes = stream.read()
-
-        return audio_bytes
+            return stream.read()

@@ -78,6 +78,11 @@ Run all tests:
 uv run pytest
 ```
 
+The tests of the public server need Postgres. Without it they are skipped:
+```bash
+docker compose -f deployment/development/compose.yaml up -d --wait
+```
+
 Run the fast tests only (skip the TTS provider tests):
 ```bash
 uv run pytest tests/ --ignore=tests/unit/tts/test_tts_providers.py
@@ -148,6 +153,36 @@ Add to your MCP client (Claude Desktop, Cursor, etc.) configuration:
 }
 ```
 
+### Public MCP Server (HTTP)
+
+The public server is in development. It speaks MCP over HTTP, so that AI clients on the web can reach it. App users sign in with a Google account. Only the accounts from the settings may sign in.
+
+It offers the same tools as the local server, except `import_deck_into_Anki_desktop`. The Chrome extension can send its input to the public server, see [chrome-extension/README.md](chrome-extension/README.md). The convert tool returns a link to the deck file. The link works for 24 hours.
+
+The public server has limits, because every deck costs TTS money: 100 characters per note side, 100 notes per deck, 500 notes per app user per day, and 1,000,000 TTS characters per day for all app users together. The settings can change them. The local server has no limits.
+
+Install it and set the variables for the public server from `.env.example` in your `.env` file:
+
+```bash
+uv sync --locked --extra public-server
+```
+
+Start its database, Postgres in a container:
+
+```bash
+docker compose -f deployment/development/compose.yaml up -d --wait
+```
+
+Start it:
+
+```bash
+uv run python -m ankify.mcp.ankify_public_server
+```
+
+The MCP address is then `http://localhost:8000/mcp`.
+
+[deployment/README.md](deployment/README.md) describes how the public server runs on a Hetzner machine.
+
 ### Tools
 
 - `read_vocabulary_builder_skill` - returns the packaged Ankify skill. The AI client reads and follows it to build the vocabulary table. A call without arguments returns `SKILL.md`. A call with `reference_files` returns only the listed reference files, for example the file of one note type and the files of two languages.
@@ -205,7 +240,7 @@ Requirements:
 
 | Provider  | Package                            | Cost             | Notes                                                                              |
 | --------- | ---------------------------------- | ---------------- | ---------------------------------------------------------------------------------- |
-| Azure     | `azure-cognitiveservices-speech` | Paid (free tier) | The broadest language support. Good quality. "Neural" engines only.               |
+| Azure     | `httpx`                          | Paid (free tier) | The broadest language support. Good quality. "Neural" engines only.               |
 | AWS Polly | `boto3`                          | Paid (free tier) | Good quality for "Neural" engine. Worse for languages with "Standard" engine only. |
 | Edge      | `edge-tts`                       | Free             | Good quality, same to Azure. Unofficial, sometimes drops requests. Ankify repeats them. Texts that still fail stay silent. |
 

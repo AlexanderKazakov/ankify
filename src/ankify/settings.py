@@ -77,6 +77,12 @@ class Text2SpeechSettings(StrictModel):
         description="Optional specific settings for TTS for languages. If not set, defaults will be used.",
     )
 
+    max_parallel_requests: int | None = Field(
+        default=None,
+        ge=1,
+        description="How many TTS requests of all decks together run at the same time. If not set, the default of the TTS provider will be used.",
+    )
+
 
 class ProviderAccessSettings(StrictModel):
     """Providers credentials."""

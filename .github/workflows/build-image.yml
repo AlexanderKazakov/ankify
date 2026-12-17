@@ -1,0 +1,41 @@
+name: Build image
+
+# Builds the image of the public server and stores it in the GitHub container registry.
+# The only tag is the commit id. The workflow deploy.yml starts an image on the machine.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "deployment/Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/build-image.yml"
+  # A manual start builds the newest commit, also when no file from the list changed.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-image:
+    # The image is for x86 processors. For an ARM machine: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Build
+        run: docker build --file deployment/Dockerfile --tag "ghcr.io/alexanderkazakov/ankify:$GITHUB_SHA" .
+
+      - name: Push
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "ghcr.io/alexanderkazakov/ankify:$GITHUB_SHA"
+          docker logout ghcr.io

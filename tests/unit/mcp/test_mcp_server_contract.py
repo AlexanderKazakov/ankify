@@ -9,6 +9,8 @@ from fastmcp.exceptions import ToolError
 
 from ankify.mcp import skill_tool as skill_tool_module
 
+from ..tts.fake_tts import FakeTTSClient, use_fake_tts_client
+
 
 @pytest.fixture
 def mcp_server():
@@ -116,41 +118,18 @@ async def test_all_tools_are_registered_and_point_to_the_skill_tool(mcp_server):
         in tools_by_name["convert_TSV_to_Anki_deck"].description
     )
     assert "read_vocabulary_builder_skill" in instructions
+    assert (
+        "File URI of the generated .apkg file"
+        in tools_by_name["convert_TSV_to_Anki_deck"].description
+    )
 
 
 @pytest.mark.asyncio
 async def test_convert_tool_returns_the_deck_file_uri(
     mcp_server, monkeypatch, tmp_path
 ):
-    captured_vocab_count = 0
-    captured_deck_name = ""
-    captured_note_type = ""
-
-    def fake_synthesize_audio(vocab_entries, audio_dir: Path) -> None:
-        nonlocal captured_vocab_count
-        captured_vocab_count = len(vocab_entries)
-        assert audio_dir.exists()
-        # The temporary audio folder must not be inside the decks directory.
-        assert tmp_path not in audio_dir.parents
-        for entry in vocab_entries:
-            entry.front_audio = entry.back_audio = audio_dir / "audio.mp3"
-
-    def fake_package_anki_deck(
-        vocab_entries,
-        decks_directory: Path,
-        deck_name: str,
-        note_type: str,
-    ) -> Path:
-        nonlocal captured_deck_name, captured_note_type
-        captured_deck_name = deck_name
-        captured_note_type = note_type
-        assert len(vocab_entries) == captured_vocab_count
-        assert decks_directory == tmp_path
-        return tmp_path / "deck.apkg"
-
+    use_fake_tts_client(monkeypatch, FakeTTSClient())
     monkeypatch.setattr(mcp_server, "decks_directory", tmp_path)
-    monkeypatch.setattr(mcp_server, "synthesize_audio", fake_synthesize_audio)
-    monkeypatch.setattr(mcp_server, "package_anki_deck", fake_package_anki_deck)
 
     async with Client(mcp_server.mcp) as client:
         result = await client.call_tool(
@@ -162,25 +141,55 @@ async def test_convert_tool_returns_the_deck_file_uri(
             },
         )
 
-    assert result.data == (tmp_path / "deck.apkg").resolve().as_uri()
-    assert captured_vocab_count == 1
-    assert captured_deck_name == "Contract Test Deck"
-    assert captured_note_type == "basic"
+    [deck_file] = tmp_path.iterdir()
+    assert deck_file.name.startswith("Contract_Test_Deck-")
+    assert result.data == deck_file.resolve().as_uri()
+
+
+@pytest.mark.asyncio
+async def test_convert_tool_reports_a_wrong_table(mcp_server, monkeypatch, tmp_path):
+    use_fake_tts_client(monkeypatch, FakeTTSClient())
+    monkeypatch.setattr(mcp_server, "decks_directory", tmp_path)
+
+    async with Client(mcp_server.mcp) as client:
+        with pytest.raises(ToolError, match="no valid row"):
+            await client.call_tool(
+                "convert_TSV_to_Anki_deck",
+                {
+                    "tsv_vocabulary": "Hello, Hallo",
+                    "note_type": "basic",
+                    "deck_name": "Contract Test Deck",
+                },
+            )
+
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_local_server_has_no_limit_of_notes(mcp_server, monkeypatch, tmp_path):
+    use_fake_tts_client(monkeypatch, FakeTTSClient())
+    monkeypatch.setattr(mcp_server, "decks_directory", tmp_path)
+    rows = [f"{'long ' * 30}{i}\tWort {i}\tEnglish\tGerman" for i in range(101)]
+
+    async with Client(mcp_server.mcp) as client:
+        result = await client.call_tool(
+            "convert_TSV_to_Anki_deck",
+            {
+                "tsv_vocabulary": "\n".join(rows),
+                "note_type": "basic",
+                "deck_name": "Large Deck",
+            },
+        )
+
+    assert result.data.startswith("file://")
 
 
 @pytest.mark.asyncio
 async def test_convert_tool_keeps_the_deck_and_names_the_silent_texts(
     mcp_server, monkeypatch, tmp_path
 ):
-    def synthesize_all_but_itching(vocab_entries, audio_dir: Path) -> None:
-        audio = audio_dir / "audio.mp3"
-        audio.write_bytes(b"audio")
-        for entry in vocab_entries:
-            entry.front_audio = audio
-            entry.back_audio = None if entry.back == "itching" else audio
-
+    use_fake_tts_client(monkeypatch, FakeTTSClient(silent_texts=frozenset({"itching"})))
     monkeypatch.setattr(mcp_server, "decks_directory", tmp_path)
-    monkeypatch.setattr(mcp_server, "synthesize_audio", synthesize_all_but_itching)
 
     async with Client(mcp_server.mcp) as client:
         result = await client.call_tool(
@@ -207,27 +216,6 @@ def test_decks_go_to_the_downloads_folder(mcp_server):
     from ankify.platforms.downloads import ankify_folder
 
     assert mcp_server.decks_directory == ankify_folder()
-
-
-def test_package_anki_deck_creates_the_decks_directory(
-    mcp_server, monkeypatch, tmp_path
-):
-    class FakeAnkiDeckCreator:
-        def __init__(self, output_file: Path, deck_name: str, note_type: str):
-            self.output_file = output_file
-
-        def write_anki_deck(self, vocab_entries) -> None:
-            self.output_file.write_bytes(b"apkg")
-
-    monkeypatch.setattr(mcp_server, "AnkiDeckCreator", FakeAnkiDeckCreator)
-    decks_directory = tmp_path / "Downloads" / "ankify"
-
-    output_file = mcp_server.package_anki_deck([], decks_directory, "My Deck", "basic")
-
-    assert output_file.parent == decks_directory
-    assert output_file.name.startswith("My_Deck-")
-    assert output_file.suffix == ".apkg"
-    assert output_file.read_bytes() == b"apkg"
 
 
 @pytest.fixture

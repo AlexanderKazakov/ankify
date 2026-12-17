@@ -3,10 +3,27 @@ import pytest
 
 from dotenv import load_dotenv
 
+from ankify.database import open_database
 from ankify.settings import AWSProviderAccess, AzureProviderAccess
+
+from .database_fixture import new_test_database
 
 
 load_dotenv()
+
+
+@pytest.fixture
+async def database_url():
+    """The URL of a new, empty database."""
+    async with new_test_database() as url:
+        yield url
+
+
+@pytest.fixture
+async def database(database_url):
+    """A new database with all tables."""
+    async with open_database(database_url) as database:
+        yield database
 
 
 @pytest.fixture

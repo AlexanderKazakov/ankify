@@ -1,191 +1,221 @@
-from pathlib import Path
+import asyncio
 import uuid
+from pathlib import Path
 
-from .default_tts_configuration import DefaultTTSConfigurator
-from ..vocab_entry import VocabEntry
+from ..logging import get_logger
 from ..settings import (
-    Text2SpeechSettings,
     LanguageTTSConfig,
     ProviderAccessSettings,
+    Text2SpeechSettings,
+    TTSProvider,
 )
-from ..logging import get_logger
-from .tts_base import TextsWithoutAudioError, TTSSingleLanguageClient
+from ..vocab_entry import VocabEntry
+from .default_tts_configuration import DefaultTTSConfigurator
+from .tts_base import TextsWithoutAudioError, TTSClient
 from .tts_cost_tracker import MultiProviderCostTracker
 
+# How many TTS requests run at the same time when the settings do not say it.
+# Measured on 2026-12-17 with these values, on a home internet connection:
+# - Azure, free tier F0: 200 requests in 16 seconds. 24 of them got status 429 and
+#   passed in a later attempt. Microsoft documents only 20 requests per 60 seconds for
+#   F0, so this can be slower on another day. The paid tier allows 30 per second.
+# - Edge TTS: 100 requests in 30 seconds.
+# - AWS Polly: 40 requests in 5 seconds.
+DEFAULT_MAX_PARALLEL_REQUESTS: dict[TTSProvider, int] = {
+    "azure": 8,
+    "aws": 8,
+    "edge": 8,
+}
 
-def create_tts_single_language_client(
-    config: LanguageTTSConfig,
-    providers: ProviderAccessSettings,
-) -> tuple[TTSSingleLanguageClient, str]:
+
+def create_tts_client(
+    provider: TTSProvider,
+    access: ProviderAccessSettings,
+    max_parallel_requests: int,
+) -> TTSClient:
     """
-    Create a TTS client for the given config.
-    Returns a tuple of (client, provider_name).
-
     TTS provider modules are imported lazily to allow installations
     with only a subset of TTS dependencies.
     """
-    if config.provider == "aws":
+    if provider == "aws":
         try:
-            from .aws_tts import AWSPollySingleLanguageClient
+            from .aws_tts import AWSPollyClient
         except ImportError as e:
             raise ImportError(
                 "AWS TTS provider requires 'boto3'. "
                 "Install ankify with the 'tts-aws' extra"
             ) from e
-        return (
-            AWSPollySingleLanguageClient(
-                access_settings=providers.aws,
-                language_settings=config.options,
-            ),
-            "aws",
-        )
-    if config.provider == "azure":
+        return AWSPollyClient(access.aws, max_connections=max_parallel_requests)
+    if provider == "azure":
+        # httpx is always installed, because FastMCP needs it.
+        from .azure_tts import AzureTTSClient
+
+        return AzureTTSClient(access.azure)
+    if provider == "edge":
         try:
-            from .azure_tts import AzureTTSSingleLanguageClient
-        except ImportError as e:
-            raise ImportError(
-                "Azure TTS provider requires 'azure-cognitiveservices-speech'. "
-                "Install ankify with the 'tts-azure' extra"
-            ) from e
-        return (
-            AzureTTSSingleLanguageClient(
-                access_settings=providers.azure,
-                language_settings=config.options,
-            ),
-            "azure",
-        )
-    if config.provider == "edge":
-        try:
-            from .edge_tts import EdgeTTSSingleLanguageClient
+            from .edge_tts_adapter import EdgeTTSAdapter
         except ImportError as e:
             raise ImportError(
                 "Edge TTS provider requires 'edge-tts'. "
                 "Install ankify with the 'tts-edge' extra"
             ) from e
-        return (
-            EdgeTTSSingleLanguageClient(
-                language_settings=config.options,
-            ),
-            "edge",
-        )
-    else:
-        raise ValueError(f"Unsupported TTS provider: {config.provider}")
+        return EdgeTTSAdapter()
+    raise ValueError(f"Unsupported TTS provider: {provider}")
+
+
+class NoAudioError(RuntimeError):
+    """The TTS provider gave no audio, and the deck cannot be built without it."""
 
 
 class TTSManager:
+    """Runs the TTS requests of all decks.
+
+    The server creates one object at start and uses it until it stops. The object owns
+    the connections to the TTS providers and the limit of parallel TTS requests.
+    """
+
     def __init__(
         self,
         tts_settings: Text2SpeechSettings,
         provider_settings: ProviderAccessSettings,
     ) -> None:
         self.logger = get_logger("ankify.tts.manager")
-        self.logger.debug("Initializing TTSManager...")
-        self.provider_settings = provider_settings
-
-        # to instantiate a default language client if a language is not explicitly configured in settings
-        self.defaults_configurator = DefaultTTSConfigurator(
+        self._provider_settings = provider_settings
+        self._configured_languages = {
+            language.lower(): config
+            for language, config in (tts_settings.languages or {}).items()
+        }
+        self._defaults_configurator = DefaultTTSConfigurator(
             default_provider=tts_settings.default_provider
         )
-
-        self.tts_clients: dict[str, TTSSingleLanguageClient] = {}
-        self.client_providers: dict[
-            str, str
-        ] = {}  # Track which provider each client uses
-        if tts_settings.languages is not None:
-            for language, lang_cfg in tts_settings.languages.items():
-                client, provider = create_tts_single_language_client(
-                    lang_cfg, provider_settings
-                )
-                self.tts_clients[language] = client
-                self.client_providers[language] = provider
-
-        self.logger.debug("Initialized TTSManager")
-
-    def synthesize(self, entries: list[VocabEntry], audio_dir: Path) -> None:
-        """
-        Write the audio files to `audio_dir` and store their paths in the entries.
-
-        When the provider gives no audio for some texts, the audio paths of these
-        texts stay None. When it gives no audio at all, RuntimeError is raised.
-        """
-        self.logger.info(
-            "Starting TTS synthesis for %d vocabulary entries", len(entries)
+        self._max_parallel_requests = (
+            tts_settings.max_parallel_requests
+            or DEFAULT_MAX_PARALLEL_REQUESTS[tts_settings.default_provider]
         )
+        self._free_request_slots = asyncio.Semaphore(self._max_parallel_requests)
+        self._clients: dict[TTSProvider, TTSClient] = {}
 
-        # Track costs for this synthesis session (supports multiple providers)
-        session_cost_tracker = MultiProviderCostTracker()
+    async def aclose(self) -> None:
+        """Close the connections to the TTS providers."""
+        for client in self._clients.values():
+            await client.aclose()
+        self._clients.clear()
 
-        # within each language, de-duplicate by text
-        by_language: dict[str, dict[str, bytes | Path | None]] = {}
-        for entry in entries:
-            front_lang = self._ensure_client_for_language(entry.front_language)
-            back_lang = self._ensure_client_for_language(entry.back_language)
+    def voice_config(self, language: str) -> LanguageTTSConfig:
+        """Raises ValueError for a language without a voice."""
+        configured = self._configured_languages.get(language.lower())
+        return configured or self._defaults_configurator.get_config(language)
 
-            if front_lang not in by_language:
-                by_language[front_lang] = {}
-            if back_lang not in by_language:
-                by_language[back_lang] = {}
+    def _voices(
+        self, entries: list[VocabEntry]
+    ) -> dict[tuple[str, str], LanguageTTSConfig]:
+        """One TTS request for each different pair of language and text.
 
-            by_language[front_lang][entry.front] = None
-            by_language[back_lang][entry.back] = None
-
-        audio_files_written = 0
-        last_failure: TextsWithoutAudioError | None = None
-        for lang, lang_entries in by_language.items():
-            self.logger.debug(
-                "Language '%s' has %d unique texts to synthesize",
-                lang,
-                len(lang_entries),
+        Raises ValueError for a language without a voice.
+        """
+        return {
+            (language.lower(), text): self.voice_config(language)
+            for entry in entries
+            for language, text in (
+                (entry.front_language, entry.front),
+                (entry.back_language, entry.back),
             )
-            if len(lang_entries) != 0:
-                # Get the cost tracker for this language's provider
-                provider = self.client_providers[lang]
-                cost_tracker = session_cost_tracker.get_tracker(provider)
-                try:
-                    self.tts_clients[lang].synthesize(
-                        lang_entries, language=lang, cost_tracker=cost_tracker
-                    )
-                except TextsWithoutAudioError as e:
-                    last_failure = e
-                # write audio to disk, keep paths instead of bytes
-                for text, audio in lang_entries.items():
-                    if audio is None:
-                        continue
-                    audio_file_path = audio_dir / f"ankify-{uuid.uuid4()}.mp3"
-                    audio_file_path.write_bytes(audio)
-                    lang_entries[text] = audio_file_path
-                    audio_files_written += 1
+        }
 
-        if last_failure is not None and audio_files_written == 0:
-            raise RuntimeError(
-                f"The TTS service gave no audio at all. {last_failure}"
-            ) from last_failure
+    def billable_characters(self, entries: list[VocabEntry]) -> int:
+        """How many characters the TTS providers bill for this deck.
+
+        Raises ValueError for a language without a voice.
+        """
+        return sum(
+            self._client(voice.provider).billable_characters(text)
+            for (_, text), voice in self._voices(entries).items()
+        )
+
+    async def synthesize(self, entries: list[VocabEntry], audio_dir: Path) -> None:
+        """Write the audio files to `audio_dir` and their paths into `entries`.
+
+        When Edge TTS gives no audio for some texts, the audio paths of these texts
+        stay None. Raises NoAudioError when Azure or AWS Polly gives no audio for one
+        text, and when no text of the deck has audio.
+        """
+        # All languages are checked here, before the first TTS request.
+        voices = self._voices(entries)
+        self.logger.info(
+            "Starting TTS for %d vocabulary entries, %d TTS requests",
+            len(entries),
+            len(voices),
+        )
+        clients = {
+            provider: self._client(provider).for_one_deck()
+            for provider in {voice.provider for voice in voices.values()}
+        }
+        texts_without_audio: list[TextsWithoutAudioError] = []
+        cost_tracker = MultiProviderCostTracker()
+        try:
+            async with asyncio.TaskGroup() as task_group:
+                tasks = {
+                    (language, text): task_group.create_task(
+                        self._write_audio_file(
+                            text,
+                            language,
+                            voice,
+                            clients[voice.provider],
+                            audio_dir,
+                            cost_tracker,
+                            texts_without_audio,
+                        )
+                    )
+                    for (language, text), voice in voices.items()
+                }
+        except ExceptionGroup as errors:
+            # The task group stops all other TTS requests after the first error.
+            raise errors.exceptions[0] from None
+        finally:
+            cost_tracker.log_summary()
+
+        if tasks and len(texts_without_audio) == len(tasks):
+            raise NoAudioError(
+                f"The TTS service gave no audio at all. {texts_without_audio[-1]}"
+            ) from texts_without_audio[-1]
 
         for entry in entries:
-            # We use _ensure_client_for_language again just to get the normalized key,
-            # but we know it's there.
-            front_lang = self._ensure_client_for_language(entry.front_language)
-            back_lang = self._ensure_client_for_language(entry.back_language)
-            entry.front_audio = by_language[front_lang][entry.front]
-            entry.back_audio = by_language[back_lang][entry.back]
+            entry.front_audio = tasks[
+                entry.front_language.lower(), entry.front
+            ].result()
+            entry.back_audio = tasks[entry.back_language.lower(), entry.back].result()
 
-        # Log cost summaries for all providers that were used
-        session_cost_tracker.log_summary()
-
-        self.logger.info("Completed TTS synthesis")
-
-    def _ensure_client_for_language(self, language: str) -> str:
-        language = language.lower()
-        if language in self.tts_clients:
-            return language
-
-        self.logger.info("Language '%s' not configured; loading defaults", language)
-        config = self.defaults_configurator.get_config(language)
-
-        # Update the clients map
-        client, provider = create_tts_single_language_client(
-            config, self.provider_settings
+    async def _write_audio_file(
+        self,
+        text: str,
+        language: str,
+        voice: LanguageTTSConfig,
+        client: TTSClient,
+        audio_dir: Path,
+        cost_tracker: MultiProviderCostTracker,
+        texts_without_audio: list[TextsWithoutAudioError],
+    ) -> Path | None:
+        """Returns None when the deck is built without the audio of this text."""
+        async with self._free_request_slots:
+            try:
+                audio = await client.synthesize(text, voice.options)
+            except TextsWithoutAudioError as e:
+                texts_without_audio.append(e)
+                return None
+            except Exception as e:
+                raise NoAudioError(
+                    f"No audio for the {language} text '{text}': {e}"
+                ) from e
+        cost_tracker.get_tracker(voice.provider).track_usage(
+            text, client.price_category(voice.options), language
         )
-        self.tts_clients[language] = client
-        self.client_providers[language] = provider
-        return language
+        path = audio_dir / f"ankify-{uuid.uuid4()}.mp3"
+        path.write_bytes(audio)
+        return path
+
+    def _client(self, provider: TTSProvider) -> TTSClient:
+        if provider not in self._clients:
+            self._clients[provider] = create_tts_client(
+                provider, self._provider_settings, self._max_parallel_requests
+            )
+        return self._clients[provider]

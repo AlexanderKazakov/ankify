@@ -1,8 +1,15 @@
 import hashlib
+import itertools
+import json
 import secrets
-import genanki
-from pathlib import Path
+import sqlite3
+import time
+import zipfile
 from importlib import resources
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import genanki
 
 from ..vocab_entry import VocabEntry
 from ..logging import get_logger
@@ -37,7 +44,7 @@ class AnkiDeckCreator:
                 if audio is not None:
                     media_files.add(str(audio))
 
-        package = genanki.Package(deck)
+        package = _PackageWithoutLeftovers(deck)
         package.media_files = list(media_files)
 
         self.logger.debug("Deck created. Writing it to %s", str(output_path.resolve()))
@@ -153,6 +160,32 @@ class AnkiDeckCreator:
                 exc,
                 exc_info=True,
             )
+
+
+class _PackageWithoutLeftovers(genanki.Package):
+    """genanki creates its database as a temporary file and never deletes it."""
+
+    def write_to_file(self, file: str, timestamp: float | None = None) -> None:
+        timestamp = time.time() if timestamp is None else timestamp
+        with TemporaryDirectory(prefix="ankify_package_") as directory:
+            database_file = Path(directory) / "collection.anki2"
+            connection = sqlite3.connect(database_file)
+            try:
+                ids = itertools.count(int(timestamp * 1000))
+                self.write_to_db(connection.cursor(), timestamp, ids)
+                connection.commit()
+            finally:
+                connection.close()
+
+            with zipfile.ZipFile(file, "w") as apkg:
+                apkg.write(database_file, "collection.anki2")
+                media_names = {
+                    number: Path(path).name
+                    for number, path in enumerate(self.media_files)
+                }
+                apkg.writestr("media", json.dumps(media_names))
+                for number, path in enumerate(self.media_files):
+                    apkg.write(path, str(number))
 
 
 class AnkiGuidGenerator:

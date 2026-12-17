@@ -1,0 +1,11 @@
+# Caddy gets the HTTPS certificate by itself and sends HTTP requests to HTTPS.
+# The host name without "mcp." is kept for a static website.
+
+mcp.{$ANKIFY__DEPLOYMENT__DOMAIN} {
+	# The largest allowed request is an upload of the Chrome extension, see
+	# MAX_UPLOAD_BYTES in extension_upload.py. A deck of 100 notes is much smaller.
+	request_body {
+		max_size 2MB
+	}
+	reverse_proxy ankify:8000
+}
