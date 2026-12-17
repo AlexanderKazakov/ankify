@@ -28,8 +28,8 @@ local-mcp = ["ankify[tts-edge]"]
 dev = ["pytest", "pytest-asyncio", "pytest-mock", "ruff"]
 
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
 
 [tool.uv]
 # uv ignores every package release that is younger than 7 days.
@@ -53,24 +53,3 @@ filterwarnings = [
 [tool.pytest_asyncio]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/ankify"]
-include = [
-  "src/ankify/anki/templates/*.html",
-  "src/ankify/anki/templates/*.css",
-  "src/ankify/resources/*.json",
-  "src/ankify/resources/icons/*.png",
-  "src/ankify/resources/skills",
-  "src/ankify/resources/tts/*.json",
-]
-
-[tool.hatch.build.targets.sdist]
-include = [
-  "src/ankify/anki/templates/*.html",
-  "src/ankify/anki/templates/*.css",
-  "src/ankify/resources/*.json",
-  "src/ankify/resources/icons/*.png",
-  "src/ankify/resources/skills",
-  "src/ankify/resources/tts/*.json",
-]
