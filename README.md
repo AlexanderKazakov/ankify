@@ -151,7 +151,7 @@ Add to your MCP client (Claude Desktop, Cursor, etc.) configuration:
 ### Tools
 
 - `read_vocabulary_builder_skill` - returns the packaged Ankify skill. The AI client reads and follows it to build the vocabulary table. A call without arguments returns `SKILL.md`. A call with `reference_files` returns only the listed reference files, for example the file of one note type and the files of two languages.
-- `convert_TSV_to_Anki_deck` - convert a TSV vocabulary table to an `.apkg` file with TTS audio. The AI client should read the skill with `read_vocabulary_builder_skill` before calling this tool.
+- `convert_TSV_to_Anki_deck` - convert a TSV vocabulary table to an `.apkg` file with TTS audio. The AI client should read the skill with `read_vocabulary_builder_skill` before calling this tool. When Edge TTS gives no audio for some texts, the deck still has all the cards, and the result lists the silent texts.
 - `import_deck_into_Anki_desktop` - imports the `.apkg` file into the Anki desktop app and syncs it to AnkiWeb, see below.
 - `get_new_input_from_Chrome_extension` - returns what the Chrome extension collected since the last call: the phrases you saved in Google Translate as a Markdown table, and the texts you added in the extension as a list. It needs the Chrome extension below.
 
@@ -207,7 +207,7 @@ Requirements:
 | --------- | ---------------------------------- | ---------------- | ---------------------------------------------------------------------------------- |
 | Azure     | `azure-cognitiveservices-speech` | Paid (free tier) | The broadest language support. Good quality. "Neural" engines only.               |
 | AWS Polly | `boto3`                          | Paid (free tier) | Good quality for "Neural" engine. Worse for languages with "Standard" engine only. |
-| Edge      | `edge-tts`                       | Free             | Good quality, same to Azure. May rate-limit, but usually enough for local usage.   |
+| Edge      | `edge-tts`                       | Free             | Good quality, same to Azure. Unofficial, sometimes drops requests. Ankify repeats them. Texts that still fail stay silent. |
 
 From my (limited to English, German, and Russian) experience, all "Neural" engines create good enough pronunciation in 99.9% cases and good for learning. "Standard" engines are a bit worse and OK for native speakers to understand, but not good enough to learn a foreign language pronunciation. But "Standard" engines are only on AWS, so it's quite unlikely you'll use them anyway, while all the default options use providers with "Neural" engines.
 

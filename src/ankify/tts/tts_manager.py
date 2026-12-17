@@ -9,17 +9,21 @@ from ..settings import (
     ProviderAccessSettings,
 )
 from ..logging import get_logger
-from .tts_base import TTSSingleLanguageClient
+from .tts_base import TextsWithoutAudioError, TimeWithoutAudio, TTSSingleLanguageClient
 from .tts_cost_tracker import MultiProviderCostTracker
 
 
 def create_tts_single_language_client(
     config: LanguageTTSConfig,
     providers: ProviderAccessSettings,
+    time_without_audio: TimeWithoutAudio | None = None,
 ) -> tuple[TTSSingleLanguageClient, str]:
     """
     Create a TTS client for the given config.
     Returns a tuple of (client, provider_name).
+
+    `time_without_audio` is the object that all clients of one deck share. Only the
+    Edge TTS client uses it.
 
     TTS provider modules are imported lazily to allow installations
     with only a subset of TTS dependencies.
@@ -65,6 +69,7 @@ def create_tts_single_language_client(
         return (
             EdgeTTSSingleLanguageClient(
                 language_settings=config.options,
+                time_without_audio=time_without_audio,
             ),
             "edge",
         )
@@ -87,6 +92,9 @@ class TTSManager:
             default_provider=tts_settings.default_provider
         )
 
+        # All clients share it. `synthesize` starts it again for every deck.
+        self._time_without_audio = TimeWithoutAudio()
+
         self.tts_clients: dict[str, TTSSingleLanguageClient] = {}
         self.client_providers: dict[
             str, str
@@ -94,7 +102,7 @@ class TTSManager:
         if tts_settings.languages is not None:
             for language, lang_cfg in tts_settings.languages.items():
                 client, provider = create_tts_single_language_client(
-                    lang_cfg, provider_settings
+                    lang_cfg, provider_settings, self._time_without_audio
                 )
                 self.tts_clients[language] = client
                 self.client_providers[language] = provider
@@ -102,9 +110,17 @@ class TTSManager:
         self.logger.debug("Initialized TTSManager")
 
     def synthesize(self, entries: list[VocabEntry], audio_dir: Path) -> None:
+        """
+        Write the audio files to `audio_dir` and store their paths in the entries.
+
+        When the provider gives no audio for some texts, the audio paths of these
+        texts stay None. When it gives no audio at all, RuntimeError is raised.
+        """
         self.logger.info(
             "Starting TTS synthesis for %d vocabulary entries", len(entries)
         )
+
+        self._time_without_audio.new_deck()
 
         # Track costs for this synthesis session (supports multiple providers)
         session_cost_tracker = MultiProviderCostTracker()
@@ -123,6 +139,8 @@ class TTSManager:
             by_language[front_lang][entry.front] = None
             by_language[back_lang][entry.back] = None
 
+        audio_files_written = 0
+        last_failure: TextsWithoutAudioError | None = None
         for lang, lang_entries in by_language.items():
             self.logger.debug(
                 "Language '%s' has %d unique texts to synthesize",
@@ -133,14 +151,25 @@ class TTSManager:
                 # Get the cost tracker for this language's provider
                 provider = self.client_providers[lang]
                 cost_tracker = session_cost_tracker.get_tracker(provider)
-                self.tts_clients[lang].synthesize(
-                    lang_entries, language=lang, cost_tracker=cost_tracker
-                )
+                try:
+                    self.tts_clients[lang].synthesize(
+                        lang_entries, language=lang, cost_tracker=cost_tracker
+                    )
+                except TextsWithoutAudioError as e:
+                    last_failure = e
                 # write audio to disk, keep paths instead of bytes
-                for text in lang_entries.keys():
+                for text, audio in lang_entries.items():
+                    if audio is None:
+                        continue
                     audio_file_path = audio_dir / f"ankify-{uuid.uuid4()}.mp3"
-                    audio_file_path.write_bytes(lang_entries[text])
+                    audio_file_path.write_bytes(audio)
                     lang_entries[text] = audio_file_path
+                    audio_files_written += 1
+
+        if last_failure is not None and audio_files_written == 0:
+            raise RuntimeError(
+                f"The TTS service gave no audio at all. {last_failure}"
+            ) from last_failure
 
         for entry in entries:
             # We use _ensure_client_for_language again just to get the normalized key,
@@ -165,7 +194,7 @@ class TTSManager:
 
         # Update the clients map
         client, provider = create_tts_single_language_client(
-            config, self.provider_settings
+            config, self.provider_settings, self._time_without_audio
         )
         self.tts_clients[language] = client
         self.client_providers[language] = provider

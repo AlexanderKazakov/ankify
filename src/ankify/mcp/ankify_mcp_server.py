@@ -155,7 +155,7 @@ def convert_TSV_to_Anki_deck(
 
     Returns:
         File URI of the generated .apkg file. The file is in the folder `ankify` in
-        the user's Downloads folder.
+        the user's Downloads folder. A warning can follow the URI.
     """
     logger.info(
         "Received TOOL request: convert_TSV_to_Anki_deck: note_type '%s', deck_name '%s'",
@@ -178,7 +178,28 @@ def convert_TSV_to_Anki_deck(
             vocab_entries, decks_directory, deck_name, note_type
         )
 
-    return output_file.resolve().as_uri()
+    deck_uri = output_file.resolve().as_uri()
+    warning = _texts_without_audio_warning(vocab_entries)
+    return f"{deck_uri}\n\n{warning}" if warning else deck_uri
+
+
+def _texts_without_audio_warning(vocab_entries: list[VocabEntry]) -> str:
+    """Lists the texts that have no audio. Empty when every text has audio."""
+    silent_texts: dict[tuple[str, str], None] = {}  # a dict keeps the order
+    for entry in vocab_entries:
+        if entry.front_audio is None:
+            silent_texts[(entry.front, entry.front_language)] = None
+        if entry.back_audio is None:
+            silent_texts[(entry.back, entry.back_language)] = None
+    if not silent_texts:
+        return ""
+    listing = "\n".join(f"- {text} ({language})" for text, language in silent_texts)
+    logger.warning("The deck has texts without audio:\n%s", listing)
+    return (
+        "WARNING: the text-to-speech service gave no audio for the texts below. "
+        "The deck has all the cards, but these texts are silent. "
+        f"Tell the user which ones:\n{listing}"
+    )
 
 
 def _source_status(

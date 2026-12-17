@@ -1,5 +1,6 @@
 """Integration tests for AnkiDeckCreator."""
 
+import json
 import sqlite3
 import zipfile
 from pathlib import Path
@@ -185,6 +186,28 @@ class TestAnkiDeckCreatorNotes:
 
         assert note.guid is not None
         assert len(note.guid) > 0
+
+
+class TestAnkiDeckCreatorSilentTexts:
+    """The TTS service gave no audio for some texts."""
+
+    def test_deck_has_all_cards_and_only_the_existing_audio(self, tmp_path):
+        audio = tmp_path / "front.mp3"
+        audio.write_bytes(b"fake front audio")
+        entry = VocabEntry("der Juckreiz", "itching", "German", "English", audio, None)
+        output_file = tmp_path / "test.apkg"
+
+        creator = AnkiDeckCreator(output_file, "Test", "basic_and_reversed")
+        creator.write_anki_deck([entry])
+
+        assert [card_ord for _, card_ord, _ in _read_cards(output_file, tmp_path)] == [
+            0,
+            1,
+        ]
+        with zipfile.ZipFile(output_file) as archive:
+            assert json.loads(archive.read("media")) == {"0": "front.mp3"}
+        fields = creator._create_anki_note(entry).fields
+        assert fields[4:] == ["[sound:front.mp3]", ""]
 
 
 class TestAnkiDeckCreatorPackaging:

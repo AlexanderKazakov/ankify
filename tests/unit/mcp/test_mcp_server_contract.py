@@ -132,6 +132,8 @@ async def test_convert_tool_returns_the_deck_file_uri(
         assert audio_dir.exists()
         # The temporary audio folder must not be inside the decks directory.
         assert tmp_path not in audio_dir.parents
+        for entry in vocab_entries:
+            entry.front_audio = entry.back_audio = audio_dir / "audio.mp3"
 
     def fake_package_anki_deck(
         vocab_entries,
@@ -164,6 +166,41 @@ async def test_convert_tool_returns_the_deck_file_uri(
     assert captured_vocab_count == 1
     assert captured_deck_name == "Contract Test Deck"
     assert captured_note_type == "basic"
+
+
+@pytest.mark.asyncio
+async def test_convert_tool_keeps_the_deck_and_names_the_silent_texts(
+    mcp_server, monkeypatch, tmp_path
+):
+    def synthesize_all_but_itching(vocab_entries, audio_dir: Path) -> None:
+        audio = audio_dir / "audio.mp3"
+        audio.write_bytes(b"audio")
+        for entry in vocab_entries:
+            entry.front_audio = audio
+            entry.back_audio = None if entry.back == "itching" else audio
+
+    monkeypatch.setattr(mcp_server, "decks_directory", tmp_path)
+    monkeypatch.setattr(mcp_server, "synthesize_audio", synthesize_all_but_itching)
+
+    async with Client(mcp_server.mcp) as client:
+        result = await client.call_tool(
+            "convert_TSV_to_Anki_deck",
+            {
+                "tsv_vocabulary": (
+                    "der Juckreiz\titching\tGerman\tEnglish\n"
+                    "das Jucken\titching\tGerman\tEnglish\n"
+                    "egoistisch\tselfish\tGerman\tEnglish"
+                ),
+                "note_type": "basic_and_reversed",
+                "deck_name": "Silent",
+            },
+        )
+
+    deck_uri, warning = result.data.split("\n\n", maxsplit=1)
+    (deck_file,) = tmp_path.glob("*.apkg")
+    assert deck_uri == deck_file.resolve().as_uri()
+    assert warning.startswith("WARNING")
+    assert re.findall(r"^- (.+)$", warning, re.MULTILINE) == ["itching (English)"]
 
 
 def test_decks_go_to_the_downloads_folder(mcp_server):
