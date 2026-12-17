@@ -3,8 +3,10 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Awaitable, Callable, TYPE_CHECKING
 
 import aiohttp
+import edge_tts
+from edge_tts.exceptions import EdgeTTSException, IncompleteAudio, WebSocketError
 from tenacity import (
-    retry,
+    Retrying,
     stop_after_attempt,
     wait_exponential,
     retry_if_exception_type,
@@ -12,11 +14,34 @@ from tenacity import (
 
 from ..logging import get_logger
 from ..settings import TTSVoiceOptions
-from .tts_base import TTSSingleLanguageClient
+from .tts_base import TextsWithoutAudioError, TTSSingleLanguageClient
 from .tts_text_preprocessor import replace_separators_with_plain_text
 
 if TYPE_CHECKING:
     from .tts_cost_tracker import TTSCostTracker
+
+
+# Edge TTS often accepts a request and then closes the connection without any audio.
+# The edge-tts library repeats such a request this many times, after waits of
+# 1, 2 and 4 seconds.
+_RETRIES_OF_DROPPED_REQUEST = 3
+
+# The edge-tts library does not repeat a request after these errors, so we do it.
+_ERRORS_TO_RETRY = (
+    aiohttp.ClientError,
+    asyncio.TimeoutError,
+    IncompleteAudio,
+    WebSocketError,
+)
+
+# The service or the network failed. The text gets no audio, the next text may work.
+_SERVICE_ERRORS = (EdgeTTSException, aiohttp.ClientError, asyncio.TimeoutError)
+
+# After this many failed texts in a row, every next text gets only one attempt, until
+# one succeeds. After more failed texts in a row, the next texts are not requested.
+# So the user does not wait for many minutes when the service is down.
+_FAILED_TEXTS_BEFORE_SINGLE_ATTEMPTS = 3
+_FAILED_TEXTS_BEFORE_GIVING_UP = 10
 
 
 class EdgeTTSSingleLanguageClient(TTSSingleLanguageClient):
@@ -46,10 +71,35 @@ class EdgeTTSSingleLanguageClient(TTSSingleLanguageClient):
             self._language_settings.voice_id,
         )
 
+        failures: dict[str, Exception] = {}
+        failed_in_a_row = 0
+        last_error: Exception | None = None
         for text in entities:
-            entities[text] = self._synthesize_single(text)
+            if failed_in_a_row >= _FAILED_TEXTS_BEFORE_GIVING_UP:
+                failures[text] = last_error
+                continue
+            try:
+                entities[text] = self._synthesize_single(
+                    text,
+                    retry=failed_in_a_row < _FAILED_TEXTS_BEFORE_SINGLE_ATTEMPTS,
+                )
+            except _SERVICE_ERRORS as e:
+                self.logger.error(
+                    "Edge TTS gave no audio. voice_id='%s' text='%s' error=%s: %s",
+                    self._language_settings.voice_id,
+                    text,
+                    type(e).__name__,
+                    e,
+                )
+                failures[text] = last_error = e
+                failed_in_a_row += 1
+                continue
+            failed_in_a_row = 0
             if cost_tracker:
                 cost_tracker.track_usage(text, "free", language)
+
+        if failures:
+            raise TextsWithoutAudioError(failures)
 
     def _run_coroutine(self, coro_factory: Callable[[], Awaitable[bytes]]) -> bytes:
         try:
@@ -71,23 +121,27 @@ class EdgeTTSSingleLanguageClient(TTSSingleLanguageClient):
         with ThreadPoolExecutor(max_workers=1) as executor:
             return executor.submit(runner).result()
 
-    @retry(
-        reraise=True,
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(),
-        retry=retry_if_exception_type((aiohttp.ClientError, asyncio.TimeoutError)),
-    )
-    def _synthesize_single(self, text: str) -> bytes:
+    def _synthesize_single(self, text: str, retry: bool = True) -> bytes:
         prepared_text = self.possibly_preprocess_text(text)
-        return self._run_coroutine(lambda: self._synthesize_single_async(prepared_text))
+        max_retries = _RETRIES_OF_DROPPED_REQUEST if retry else 0
+        retrying = Retrying(
+            reraise=True,
+            stop=stop_after_attempt(3 if retry else 1),
+            wait=wait_exponential(),
+            retry=retry_if_exception_type(_ERRORS_TO_RETRY),
+        )
+        return retrying(
+            self._run_coroutine,
+            lambda: self._synthesize_single_async(prepared_text, max_retries),
+        )
 
-    async def _synthesize_single_async(self, text: str) -> bytes:
-        import edge_tts
-
+    async def _synthesize_single_async(self, text: str, max_retries: int) -> bytes:
         self.logger.debug(
             "Calling Edge TTS: voice=%s text=%s", self._language_settings.voice_id, text
         )
-        communicate = edge_tts.Communicate(text, self._language_settings.voice_id)
+        communicate = edge_tts.Communicate(
+            text, self._language_settings.voice_id, max_retries=max_retries
+        )
         audio_chunks: list[bytes] = []
         async for chunk in communicate.stream():
             if chunk["type"] == "audio":

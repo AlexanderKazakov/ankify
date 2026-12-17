@@ -33,8 +33,9 @@ class AnkiDeckCreator:
             note = self._create_anki_note(entry)
             note.due = position  # otherwise, new backward cards go only after all new forward cards have gone
             deck.add_note(note)
-            media_files.add(str(entry.front_audio))
-            media_files.add(str(entry.back_audio))
+            for audio in (entry.front_audio, entry.back_audio):
+                if audio is not None:
+                    media_files.add(str(audio))
 
         package = genanki.Package(deck)
         package.media_files = list(media_files)
@@ -50,12 +51,17 @@ class AnkiDeckCreator:
                 entry.back,
                 entry.front_language,
                 entry.back_language,
-                f"[sound:{entry.front_audio.name}]",
-                f"[sound:{entry.back_audio.name}]",
+                self._sound_field(entry.front_audio),
+                self._sound_field(entry.back_audio),
             ],
             guid=AnkiGuidGenerator.random_base91_guid(),
         )
         return note
+
+    @staticmethod
+    def _sound_field(audio: Path | None) -> str:
+        """The field is empty when the TTS service gave no audio: a silent card."""
+        return f"[sound:{audio.name}]" if audio is not None else ""
 
     def _create_anki_note_model(self, note_type: NoteType) -> genanki.Model:
         def _load(package: str, filename: str) -> str:

@@ -9,7 +9,7 @@ from ..settings import (
     ProviderAccessSettings,
 )
 from ..logging import get_logger
-from .tts_base import TTSSingleLanguageClient
+from .tts_base import TextsWithoutAudioError, TTSSingleLanguageClient
 from .tts_cost_tracker import MultiProviderCostTracker
 
 
@@ -102,6 +102,12 @@ class TTSManager:
         self.logger.debug("Initialized TTSManager")
 
     def synthesize(self, entries: list[VocabEntry], audio_dir: Path) -> None:
+        """
+        Write the audio files to `audio_dir` and store their paths in the entries.
+
+        When the provider gives no audio for some texts, the audio paths of these
+        texts stay None. When it gives no audio at all, RuntimeError is raised.
+        """
         self.logger.info(
             "Starting TTS synthesis for %d vocabulary entries", len(entries)
         )
@@ -123,6 +129,8 @@ class TTSManager:
             by_language[front_lang][entry.front] = None
             by_language[back_lang][entry.back] = None
 
+        audio_files_written = 0
+        last_failure: TextsWithoutAudioError | None = None
         for lang, lang_entries in by_language.items():
             self.logger.debug(
                 "Language '%s' has %d unique texts to synthesize",
@@ -133,14 +141,25 @@ class TTSManager:
                 # Get the cost tracker for this language's provider
                 provider = self.client_providers[lang]
                 cost_tracker = session_cost_tracker.get_tracker(provider)
-                self.tts_clients[lang].synthesize(
-                    lang_entries, language=lang, cost_tracker=cost_tracker
-                )
+                try:
+                    self.tts_clients[lang].synthesize(
+                        lang_entries, language=lang, cost_tracker=cost_tracker
+                    )
+                except TextsWithoutAudioError as e:
+                    last_failure = e
                 # write audio to disk, keep paths instead of bytes
-                for text in lang_entries.keys():
+                for text, audio in lang_entries.items():
+                    if audio is None:
+                        continue
                     audio_file_path = audio_dir / f"ankify-{uuid.uuid4()}.mp3"
-                    audio_file_path.write_bytes(lang_entries[text])
+                    audio_file_path.write_bytes(audio)
                     lang_entries[text] = audio_file_path
+                    audio_files_written += 1
+
+        if last_failure is not None and audio_files_written == 0:
+            raise RuntimeError(
+                f"The TTS service gave no audio at all. {last_failure}"
+            ) from last_failure
 
         for entry in entries:
             # We use _ensure_client_for_language again just to get the normalized key,
