@@ -46,6 +46,11 @@ uv run pytest
 
 ## Fast Tests (if you haven't touched TTS code, skip the TTS tests)
 uv run python -m pytest tests/ --ignore=tests/unit/tts/test_tts_providers.py
+
+# One test directory, one test file or one test
+uv run pytest tests/path/to/test_directory -v
+uv run pytest tests/path/to/test_file.py -v
+uv run pytest tests/path/to/test_file.py::test_name -v
 ```
 
 The TTS provider test (`tests/unit/tts/test_tts_providers.py`) calls the real TTS
@@ -55,8 +60,17 @@ converts MP3 to PCM with `afconvert` and needs no extra install. The Azure Speec
 resource is on the free pricing tier F0, so the test repeats failed calls after a
 wait, see `tests/unit/tts/live_api_retries.py`.
 
+```bash
+# GStreamer for the TTS provider test on Ubuntu and Debian
+sudo apt-get install -y libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+```
+
+Microsoft documents the GStreamer setup for Linux and Windows:
+https://learn.microsoft.com/azure/ai-services/speech-service/how-to-use-codec-compressed-audio-input-streams
+
 GitHub Actions has two workflows. `Tests` (`.github/workflows/test.yml`) runs
-format, lint and all tests except the TTS provider test on every push. `TTS
+format, lint and all tests except the TTS provider test on every push to `main`
+and on every pull request. `TTS
 provider test` (`.github/workflows/tts-provider-test.yml`) starts only when a push
 to `main` changes a path from the `paths` list in that file, once a week, and on a
 manual start. When the TTS code starts to depend on a new file outside `src/ankify/tts/`,
@@ -79,7 +93,7 @@ Default AWS region is `eu-central-1`. Default Azure region is `westeurope`. Bett
 
 ### Key Patterns
 
-- Lazy loading of provider libraries (allows partial installations)
+- `edge-tts` is a normal dependency, because Edge TTS is the default TTS provider. The libraries of Azure and AWS Polly are the extras `tts-azure` and `tts-aws`. Import them only where they are used, so the server starts without them.
 - Use modern Python typing: `list[str]` not `List[str]`
 - Use relative imports: `from ..logging import get_logger`
 - All files you read and write must use UTF-8 encoding

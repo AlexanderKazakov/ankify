@@ -30,139 +30,45 @@ If the deck name is equal to the name of an existing deck in your Anki, it will 
 
 ## Installation
 
-```bash
-git clone https://github.com/AlexanderKazakov/ankify.git
-cd ankify
-uv venv --python 3.12
-```
+1. Get the code and install the packages. `uv sync --locked` installs exactly the versions from `uv.lock`.
 
-### Local MCP Server
+   ```bash
+   git clone https://github.com/AlexanderKazakov/ankify.git
+   cd ankify
+   uv sync --locked
+   ```
 
-For a local MCP server with free Edge TTS:
+2. Add Ankify to the configuration of your MCP client, for example Claude Desktop or Cursor. Replace `/path/to/ankify` with the folder from step 1.
 
-```bash
-uv sync --locked --extra local-mcp
-```
+   ```json
+   {
+     "mcpServers": {
+       "ankify": {
+         "command": "uv",
+         "args": [
+           "--directory",
+           "/path/to/ankify",
+           "run",
+           "--locked",
+           "python",
+           "-m",
+           "ankify.mcp.ankify_mcp_server"
+         ]
+       }
+     }
+   }
+   ```
 
-To also enable Azure and AWS Polly TTS providers (require API keys), name their extras in the same command:
+To update Ankify, run `git pull` in its folder and restart the MCP client. uv installs the changed packages at the next start of the server.
 
-```bash
-uv sync --locked --extra local-mcp --extra tts-azure --extra tts-aws
-```
-
-`uv sync --locked` installs exactly the versions from `uv.lock`. It removes the packages of every extra that the command does not name. So one command must name all the extras you use.
-
-### Development
-
-Install exactly the versions from `uv.lock`:
-
-```bash
-uv sync --locked --all-extras
-```
-
-Enable the pre-commit hook once per clone. It formats and lints the staged files
-under `src/` with ruff:
-
-```bash
-git config core.hooksPath .githooks
-```
-
-Update `uv.lock` to newer releases. uv skips releases younger than 7 days, see
-`[tool.uv]` in `pyproject.toml`:
-
-```bash
-uv lock --upgrade
-```
-
-#### Tests
-Run all tests:
-```bash
-uv run pytest
-```
-
-Run the fast tests only (skip the TTS provider tests):
-```bash
-uv run pytest tests/ --ignore=tests/unit/tts/test_tts_providers.py
-```
-
-The full TTS provider test (`tests/unit/tts/test_tts_providers.py`) generates MP3
-audio and asks Azure Speech-to-Text to transcribe it back. It calls the real
-services and takes several minutes. A failed call is repeated after a wait, see
-`tests/unit/tts/live_api_retries.py`.
-
-On macOS the test converts MP3 to PCM with `afconvert`, a part of macOS. No extra
-install is needed.
-
-On Linux, Azure Speech SDK needs GStreamer at runtime to read compressed audio
-such as MP3. Microsoft documents this compressed-audio GStreamer setup for Linux
-and Windows:
-https://learn.microsoft.com/azure/ai-services/speech-service/how-to-use-codec-compressed-audio-input-streams
-
-Install GStreamer before running those tests on Linux:
-
-```bash
-# Ubuntu/Debian
-sudo apt-get install -y libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
-```
-
-GitHub Actions runs the tests in two workflows:
-
-- `Tests` (`.github/workflows/test.yml`) runs format, lint and all tests except
-  the TTS provider test on every push and pull request.
-- `TTS provider test` (`.github/workflows/tts-provider-test.yml`) installs
-  GStreamer and runs the TTS provider test. It starts when a push to `main`
-  changes a file that the test depends on, once a week, and on a manual start
-  on the GitHub Actions page. The list of these files is in the workflow file.
-
-Run a single test directory, file, or test:
-```bash
-uv run pytest tests/path/to/test_directory -v
-uv run pytest tests/path/to/test_file.py -v
-uv run pytest tests/path/to/test_file.py::test_name -v
-```
-
-#### Linter
-```bash
-uv run ruff check src/
-```
-
-## MCP Server
-
-### Local MCP Server (stdio)
-
-Add to your MCP client (Claude Desktop, Cursor, etc.) configuration:
-
-```json
-{
-  "mcpServers": {
-    "ankify": {
-      "command": "uv",
-      "args": [
-        "--directory",
-        "/path/to/ankify",
-        "run",
-        "--locked",
-        "--extra",
-        "local-mcp",
-        "python",
-        "-m",
-        "ankify.mcp.ankify_mcp_server"
-      ]
-    }
-  }
-}
-```
-
-With `--locked` and `--extra local-mcp`, uv installs exactly the versions from `uv.lock` before every start of the server. So the packages are also right after you update the repository. If you use Azure or AWS Polly, add `"--extra", "tts-azure"` or `"--extra", "tts-aws"` in the same way.
-
-### Tools
+## Tools
 
 - `read_vocabulary_builder_skill` - returns the packaged Ankify skill. The AI client reads and follows it to build the vocabulary table. A call without arguments returns `SKILL.md`. A call with `reference_files` returns only the listed reference files, for example the file of one note type and the files of two languages.
 - `convert_TSV_to_Anki_deck` - convert a TSV vocabulary table to an `.apkg` file with TTS audio. The AI client should read the skill with `read_vocabulary_builder_skill` before calling this tool. When Edge TTS gives no audio for some texts, the deck still has all the cards, and the result lists the silent texts.
 - `import_deck_into_Anki_desktop` - imports the `.apkg` file into the Anki desktop app and syncs it to AnkiWeb, see below.
 - `get_new_input_from_Chrome_extension` - returns what the Chrome extension collected since the last call: the phrases you saved in Google Translate as a Markdown table, and the texts you added in the extension as a list. It needs the Chrome extension below.
 
-### Chrome extension: your own texts and Google Translate saved phrases
+## Chrome extension: your own texts and Google Translate saved phrases
 
 The [chrome-extension](chrome-extension/README.md) collects input for the AI
 client in two ways and writes it to the folder `ankify` in your Downloads folder:
@@ -189,7 +95,7 @@ The Google Translate part is unofficial. Google offers no API for the Saved list
 so the extension reads the Saved page itself and can stop working when Google
 changes it.
 
-### Automatic import into Anki
+## Automatic import into Anki
 
 The AI client calls `import_deck_into_Anki_desktop` with the file from
 `convert_TSV_to_Anki_deck`. The tool backs up your collection, imports the deck and
@@ -218,17 +124,14 @@ Requirements:
 
 From my (limited to English, German, and Russian) experience, all "Neural" engines create good enough pronunciation in 99.9% cases and good for learning. "Standard" engines are a bit worse and OK for native speakers to understand, but not good enough to learn a foreign language pronunciation. But "Standard" engines are only on AWS, so it's quite unlikely you'll use them anyway, while all the default options use providers with "Neural" engines.
 
-Each provider is one extra: `tts-azure`, `tts-aws` and `tts-edge`. The extra `local-mcp` contains `tts-edge`. Install all the extras you use with one command:
+Edge TTS needs no setup. To use Azure or AWS Polly:
 
-```bash
-uv sync --locked --extra local-mcp --extra tts-azure --extra tts-aws
-```
+1. Set the credentials of the provider as environment variables or in the file `.env`, see `.env.example`. The server uses Azure when it finds an Azure key. Without an Azure key, it uses AWS Polly when it finds an AWS key. The AWS user needs one IAM permission, see [docs/aws_iam_settings.md](docs/aws_iam_settings.md).
+2. Add the extra of the provider to the `args` in the configuration of your MCP client, right after `"--locked"`. The extra is `"--extra", "tts-azure"` for Azure and `"--extra", "tts-aws"` for AWS Polly. uv installs the library of the provider at the next start of the server.
 
-## Environment Variables
+## Development
 
-Provider credentials can be set via environment variables or `.env` file, see `.env.example`.
-
-The AWS user for AWS Polly needs one IAM permission, see [docs/aws_iam_settings.md](docs/aws_iam_settings.md).
+The commands and the rules for development are in [AGENTS.md](AGENTS.md).
 
 ## License
 

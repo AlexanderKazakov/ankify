@@ -25,8 +25,8 @@ def create_tts_single_language_client(
     `time_without_audio` is the object that all clients of one deck share. Only the
     Edge TTS client uses it.
 
-    TTS provider modules are imported lazily to allow installations
-    with only a subset of TTS dependencies.
+    The TTS provider modules are imported only when they are used. The libraries
+    of AWS and Azure are extras, so an installation can be without them.
     """
     if config.provider == "aws":
         try:
@@ -59,13 +59,8 @@ def create_tts_single_language_client(
             "azure",
         )
     if config.provider == "edge":
-        try:
-            from .edge_tts import EdgeTTSSingleLanguageClient
-        except ImportError as e:
-            raise ImportError(
-                "Edge TTS provider requires 'edge-tts'. "
-                "Install ankify with the 'tts-edge' extra"
-            ) from e
+        from .edge_tts import EdgeTTSSingleLanguageClient
+
         return (
             EdgeTTSSingleLanguageClient(
                 language_settings=config.options,

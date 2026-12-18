@@ -8,22 +8,20 @@ classifiers = [
     "Programming Language :: Python :: 3",
 ]
 dependencies = [
-    # Core - always needed
     "genanki",
     "pydantic",
     "tenacity",
     "python-dotenv",
     "fastmcp>=3.0.0,<4",
     "uv>=0.13.13",
+    # Edge TTS is the default TTS provider. It needs no API key.
+    "edge-tts>=7.4.2",
 ]
 
 [project.optional-dependencies]
-# TTS providers
+# TTS providers that need an API key
 tts-azure = ["azure-cognitiveservices-speech"]
 tts-aws = ["boto3"]
-tts-edge = ["edge-tts>=7.4.2"]
-# Local MCP with free edge-tts
-local-mcp = ["ankify[tts-edge]"]
 # Development tools
 dev = ["pytest", "pytest-asyncio", "pytest-mock", "ruff"]
 
