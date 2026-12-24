@@ -41,10 +41,21 @@ One point is open for the project owner. The limit of 60 seconds adds the time o
 2. **The answers to the other open questions.** They are in the part "Decisions" of each `design.md`. Examples: a day is a calendar day in UTC, a failed deck counts for the limit, a connected Chrome extension writes no files.
 3. **The domain.**
 4. **Backup and privacy policy**, before other people use the Chrome extension with the public server.
+5. **How the image and the deployment are tested before `main`.** See the next part.
+
+## Nothing goes to `main` before the public server is finished
+
+The project owner decided this on 2026-12-24. The work stays on the branch `public-server` until the public server is finished and tested. There is no push and no pull request to `main` before that.
+
+This has three results:
+
+- The workflow `Tests` starts only for `main` and for pull requests to `main`. So task 1.3 of `oauth-sign-in` stays open. Until then the tests run on the developer's computer with Postgres in Docker.
+- The workflow `Build image` starts with a push to `main`. For a test on the real machine, the image must be built another way. One way is to let the workflow start for the branch `public-server` too.
+- The workflow `Deploy` has only a manual start. GitHub offers a manual start only for a workflow file that is on the default branch. So the first deployments must run by hand over SSH with `deployment/production/start-version.sh`.
 
 ## What comes next
 
-1. Read the changes and open a pull request to `main`. The workflow `Tests` then runs for the first time with Postgres. This is task 1.3 of `oauth-sign-in`. The workflow `Build image` starts with the push to `main`.
+1. Read the changes on the branch `public-server`.
 2. Decide the way of sign-in. For Google, create the OAuth client and test the sign-in on the developer's computer. `README.md` describes the start of the public server.
 3. Create the Hetzner account, buy the domain and follow `deployment/README.md`.
 4. Move the Azure Speech resource to the paid tier and check the price on the invoice.
