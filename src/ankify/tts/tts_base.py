@@ -1,4 +1,6 @@
+import threading
 from abc import ABC, abstractmethod
+from time import monotonic
 from typing import TYPE_CHECKING
 
 from ..settings import TTSVoiceOptions
@@ -20,6 +22,54 @@ class TextsWithoutAudioError(Exception):
             f"No audio for {len(failures)} text(s). "
             f"The last one is '{last_text}': {last_error}"
         )
+
+
+class TimeWithoutAudio:
+    """
+    Measures how long the TTS requests of one deck have brought no audio.
+
+    All Edge TTS clients of one deck share one object. They use it from several
+    threads at the same time, because the TTS requests of a deck run in parallel.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._start_of_seconds_in_a_row: float | None = None
+        self._seconds_in_total = 0.0
+
+    def request_starts(self) -> float:
+        """Returns the start time of the request, for `request_failed`."""
+        now = monotonic()
+        with self._lock:
+            if self._start_of_seconds_in_a_row is None:
+                self._start_of_seconds_in_a_row = now
+        return now
+
+    def request_failed(self, started_at: float) -> None:
+        seconds = monotonic() - started_at
+        with self._lock:
+            self._seconds_in_total += seconds
+
+    def audio_arrived(self) -> None:
+        now = monotonic()
+        with self._lock:
+            self._start_of_seconds_in_a_row = now
+
+    def seconds_in_a_row(self) -> float:
+        """The time since the last audio, or since the first TTS request of the deck."""
+        with self._lock:
+            start = self._start_of_seconds_in_a_row
+        if start is None:
+            return 0.0
+        return monotonic() - start
+
+    def seconds_in_total(self) -> float:
+        """
+        The time that all failed TTS requests of the deck took together. Requests
+        that fail at the same time count each with their own time.
+        """
+        with self._lock:
+            return self._seconds_in_total
 
 
 class TTSSingleLanguageClient(ABC):

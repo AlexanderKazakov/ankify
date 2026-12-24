@@ -50,7 +50,7 @@ Today there is one client object per language. Now one `TTSClient` object serves
 ### How the three providers fit the async interface
 
 - Azure: `httpx` is async.
-- Edge TTS: the client in `edge_tts.py` keeps its old blocking interface, because the project owner works on that file in a separate session. `edge_tts_adapter.py` runs each call in a thread. The client counts the failed texts in a row, and after too many of them it stops the requests. This count belongs to one deck. So `TTSManager` asks every client for an object for one deck (`for_one_deck`), and the Edge TTS adapter returns a new object.
+- Edge TTS: the client in `edge_tts.py` keeps its old blocking interface, because the project owner works on that file in a separate session. `edge_tts_adapter.py` runs each call in a thread. The client counts the failed texts in a row and measures the time without audio, and after too much of either it stops the requests. Both belong to one deck. So `TTSManager` asks every client for an object for one deck (`for_one_deck`), and the Edge TTS adapter returns a new object.
 - AWS Polly: `boto3` is blocking. Each call runs in a thread with `asyncio.to_thread`.
 
 ### The life of the TTS object

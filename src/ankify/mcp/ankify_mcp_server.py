@@ -116,7 +116,7 @@ register_convert_tool(
     end_of_description=(
         "Returns:\n"
         "    File URI of the generated .apkg file. The file is in the folder `ankify` in\n"
-        "    the user's Downloads folder."
+        "    the user's Downloads folder. A warning can follow the URI."
     ),
 )
 

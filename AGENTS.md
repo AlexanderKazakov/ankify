@@ -28,7 +28,7 @@ A second start module is the public server. It speaks MCP over HTTP for the Clau
 - **Chrome extension** (`chrome-extension/`) - Manifest V3, plain JavaScript, no build step. The popup (`popup.html`, `popup.js`) is where the app user adds texts. The list logic and the file format live in `text_input_store.js`, the Google Translate page parsing in `saved_page_parser.js`. The sign-in and the upload to a public server live in `public_server.js`. These three are pure modules without Chrome APIs. Tests run with `node --test chrome-extension/tests/*.test.js`.
 - **Anki desktop import** (`src/ankify/anki_desktop/`, tool `import_deck_into_Anki_desktop`) - imports the finished deck and syncs it without starting Anki. It uses Anki's own library (`anki` from PyPI) in the version of the installed Anki, in a separate environment in `~/ankify/anki-library`. `runs_with_anki_library/` runs in that environment, so it must not import ankify. The AnkiWeb sync key must not get into logs or results. A full sync is always the user's decision in Anki. Never touch the real collection in tests, use scratch collections.
 - **Deployment of the public server** (`deployment/`) - the image, the containers for the Hetzner machine and the script that creates the machine. `deployment/README.md` describes the steps. Every image is fixed by version and digest. All secrets are in one file on the machine. A new setting of the public server must also be added to `deployment/production/compose.yaml`, because each container gets only the settings that are listed there.
-- **TTS** (`src/ankify/tts/`) - `TTSManager` orchestrating Azure, AWS Polly, and Edge TTS providers. The code is async. The server creates one `TTSManager` at start. It owns the connections and the limit of parallel TTS requests for all decks together. Azure TTS uses the Azure REST API over `httpx`. Only the tests use the Azure Speech SDK. Edge TTS sometimes closes the connection without any audio. The `edge-tts` library repeats the request. Texts that still fail get no audio, the deck is built anyway, and the tool result lists the silent texts. The deck fails only when there is no audio at all. With Azure and AWS Polly, one failed text fails the whole deck.
+- **TTS** (`src/ankify/tts/`) - `TTSManager` orchestrating Azure, AWS Polly, and Edge TTS providers. The code is async. The server creates one `TTSManager` at start. It owns the connections and the limit of parallel TTS requests for all decks together. Azure TTS uses the Azure REST API over `httpx`. Only the tests use the Azure Speech SDK. Edge TTS sometimes closes the connection without any audio. The `edge-tts` library repeats the request. Texts that still fail get no audio, the deck is built anyway, and the tool result lists the silent texts. When no text of the deck got audio for 30 seconds, or when the failed requests of the deck took 60 seconds in total, the remaining texts are not requested. Requests that fail at the same time count each with their own time. The deck fails only when there is no audio at all. With Azure and AWS Polly, one failed text fails the whole deck.
 - **Anki** (`src/ankify/anki/`) - Deck creation with `genanki`
 - **Settings** (`src/ankify/settings.py`) - Pydantic configuration
 
@@ -61,6 +61,11 @@ uv run pytest
 
 ## Fast Tests (if you haven't touched TTS code, skip the TTS tests)
 uv run python -m pytest tests/ --ignore=tests/unit/tts/test_tts_providers.py
+
+# One test directory, one test file or one test
+uv run pytest tests/path/to/test_directory -v
+uv run pytest tests/path/to/test_file.py -v
+uv run pytest tests/path/to/test_file.py::test_name -v
 ```
 
 The TTS provider test (`tests/unit/tts/test_tts_providers.py`) calls the real TTS
@@ -70,8 +75,17 @@ converts MP3 to PCM with `afconvert` and needs no extra install. The Azure Speec
 resource is on the free pricing tier F0, so the test repeats failed calls after a
 wait, see `tests/unit/tts/live_api_retries.py`.
 
+```bash
+# GStreamer for the TTS provider test on Ubuntu and Debian
+sudo apt-get install -y libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+```
+
+Microsoft documents the GStreamer setup for Linux and Windows:
+https://learn.microsoft.com/azure/ai-services/speech-service/how-to-use-codec-compressed-audio-input-streams
+
 GitHub Actions has two workflows for tests. `Tests` (`.github/workflows/test.yml`) runs
-format, lint and all tests except the TTS provider test on every push. `TTS
+format, lint and all tests except the TTS provider test on every push to `main`
+and on every pull request. `TTS
 provider test` (`.github/workflows/tts-provider-test.yml`) starts only when a push
 to `main` changes a path from the `paths` list in that file, once a week, and on a
 manual start. When the TTS code starts to depend on a new file outside `src/ankify/tts/`,
@@ -85,7 +99,8 @@ after a push to `main`. `Deploy` starts one version on the machine. Only a perso
 
 ### Permissions & Automation
 
-- **Python, pip, tests, etc. execution:** Always through `uv run` or `uv pip`. Do not invoke `python`, `pip`, `pytest`, `ruff` directly.
+- **Python, tests, etc. execution:** Always through `uv run`. Do not invoke `python`, `pip`, `pytest`, `ruff` directly.
+- **Packages:** Install packages only with `uv sync --locked`. It takes exactly the versions from `uv.lock`. Do not use `uv pip install`: it ignores `uv.lock` and takes the newest versions. The code of the Anki desktop import is the one exception. The version of the Anki library comes from the installed Anki, so `uv.lock` cannot hold it.
 - **File operations:** Avoid destructive shell commands (`rm`, `mv`, `rmdir`, `chmod`, `chown`). Use the `Edit` / `Write` tools for file content changes.
 - **Git:** Follow the instructions. By default, do not commit or push. When asked, you can do whatever you need to accomplish the task, except really desctructive irreversible operations, of course.
 
@@ -97,7 +112,7 @@ Default AWS region is `eu-central-1`. Default Azure region is `westeurope`. Bett
 
 ### Key Patterns
 
-- Lazy loading of provider libraries (allows partial installations)
+- `edge-tts` is a normal dependency, because Edge TTS is the default TTS provider. The libraries of Azure and AWS Polly are the extras `tts-azure` and `tts-aws`. Import them only where they are used, so the server starts without them.
 - Use modern Python typing: `list[str]` not `List[str]`
 - Use relative imports: `from ..logging import get_logger`
 - All files you read and write must use UTF-8 encoding

@@ -193,6 +193,7 @@ name = "ankify"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "edge-tts" },
     { name = "fastmcp" },
     { name = "genanki" },
     { name = "pydantic" },
@@ -209,9 +210,6 @@ dev = [
     { name = "pytest-mock" },
     { name = "ruff" },
 ]
-local-mcp = [
-    { name = "edge-tts" },
-]
 public-server = [
     { name = "asyncpg" },
     { name = "cryptography" },
@@ -227,19 +225,15 @@ tts-aws = [
 tts-azure = [
     { name = "httpx" },
 ]
-tts-edge = [
-    { name = "edge-tts" },
-]
 
 [package.metadata]
 requires-dist = [
     { name = "ankify", extras = ["tts-azure"], marker = "extra == 'public-server'" },
-    { name = "ankify", extras = ["tts-edge"], marker = "extra == 'local-mcp'" },
     { name = "asyncpg", marker = "extra == 'public-server'" },
     { name = "azure-cognitiveservices-speech", marker = "extra == 'dev'" },
     { name = "boto3", marker = "extra == 'tts-aws'" },
     { name = "cryptography", marker = "extra == 'public-server'" },
-    { name = "edge-tts", marker = "extra == 'tts-edge'" },
+    { name = "edge-tts", specifier = ">=7.4.2" },
     { name = "fastmcp", specifier = ">=3.0.0,<4" },
     { name = "genanki" },
     { name = "httpx", marker = "extra == 'tts-azure'" },
@@ -256,7 +250,7 @@ requires-dist = [
     { name = "uv", specifier = ">=0.13.13" },
     { name = "uvicorn", marker = "extra == 'public-server'" },
 ]
-provides-extras = ["tts-azure", "tts-aws", "tts-edge", "local-mcp", "public-server", "dev"]
+provides-extras = ["tts-azure", "tts-aws", "public-server", "dev"]
 
 [[package]]
 name = "annotated-types"

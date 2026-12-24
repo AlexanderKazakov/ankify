@@ -58,7 +58,7 @@ jobs:
             gstreamer1.0-plugins-good
 
       - name: Install dependencies
-        run: uv sync --locked --extra tts-edge --extra tts-aws --extra tts-azure --extra public-server --extra dev
+        run: uv sync --locked --extra tts-aws --extra tts-azure --extra public-server --extra dev
 
       - name: TTS provider test
         env:

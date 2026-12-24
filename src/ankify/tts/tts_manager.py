@@ -34,8 +34,8 @@ def create_tts_client(
     max_parallel_requests: int,
 ) -> TTSClient:
     """
-    TTS provider modules are imported lazily to allow installations
-    with only a subset of TTS dependencies.
+    The TTS provider modules are imported only when they are used. The library
+    of AWS is an extra, so an installation can be without it.
     """
     if provider == "aws":
         try:
@@ -52,13 +52,8 @@ def create_tts_client(
 
         return AzureTTSClient(access.azure)
     if provider == "edge":
-        try:
-            from .edge_tts_adapter import EdgeTTSAdapter
-        except ImportError as e:
-            raise ImportError(
-                "Edge TTS provider requires 'edge-tts'. "
-                "Install ankify with the 'tts-edge' extra"
-            ) from e
+        from .edge_tts_adapter import EdgeTTSAdapter
+
         return EdgeTTSAdapter()
     raise ValueError(f"Unsupported TTS provider: {provider}")
 

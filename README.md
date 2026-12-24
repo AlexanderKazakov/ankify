@@ -30,130 +30,106 @@ If the deck name is equal to the name of an existing deck in your Anki, it will 
 
 ## Installation
 
-```bash
-git clone https://github.com/AlexanderKazakov/ankify.git
-cd ankify
-uv venv --python 3.12
-```
+1. Get the code and install the packages. `uv sync --locked` installs exactly the versions from `uv.lock`.
 
-### Local MCP Server
+   ```bash
+   git clone https://github.com/AlexanderKazakov/ankify.git
+   cd ankify
+   uv sync --locked
+   ```
 
-For a local MCP server with free Edge TTS:
+2. Add Ankify to the configuration of your MCP client, for example Claude Desktop or Cursor. Replace `/path/to/ankify` with the folder from step 1.
 
-```bash
-uv pip install -e .[local-mcp]
-```
+   ```json
+   {
+     "mcpServers": {
+       "ankify": {
+         "command": "uv",
+         "args": [
+           "--directory",
+           "/path/to/ankify",
+           "run",
+           "--locked",
+           "python",
+           "-m",
+           "ankify.mcp.ankify_mcp_server"
+         ]
+       }
+     }
+   }
+   ```
 
-To also enable Azure and AWS Polly TTS providers (require API keys), add their extras:
+To update Ankify, run `git pull` in its folder and restart the MCP client. uv installs the changed packages at the next start of the server.
 
-```bash
-uv pip install -e .[local-mcp,tts-azure,tts-aws]
-```
+## Tools
 
-### Development
+- `read_vocabulary_builder_skill` - returns the packaged Ankify skill. The AI client reads and follows it to build the vocabulary table. A call without arguments returns `SKILL.md`. A call with `reference_files` returns only the listed reference files, for example the file of one note type and the files of two languages.
+- `convert_TSV_to_Anki_deck` - convert a TSV vocabulary table to an `.apkg` file with TTS audio. The AI client should read the skill with `read_vocabulary_builder_skill` before calling this tool. When Edge TTS gives no audio for some texts, the deck still has all the cards, and the result lists the silent texts.
+- `import_deck_into_Anki_desktop` - imports the `.apkg` file into the Anki desktop app and syncs it to AnkiWeb, see below.
+- `get_new_input_from_Chrome_extension` - returns what the Chrome extension collected since the last call: the phrases you saved in Google Translate as a Markdown table, and the texts you added in the extension as a list. It needs the Chrome extension below.
 
-Install exactly the versions from `uv.lock`:
+## Chrome extension: your own texts and Google Translate saved phrases
 
-```bash
-uv sync --locked --all-extras
-```
+The [chrome-extension](chrome-extension/README.md) collects input for the AI
+client in two ways and writes it to the folder `ankify` in your Downloads folder:
 
-Enable the pre-commit hook once per clone. It formats and lints the staged files
-under `src/` with ruff:
+- You can add any text yourself: paste or type it in the extension popup, or
+  select text on a web page and choose "Add to Ankify" in the right-click menu.
+  The popup lists the texts you added, and you can edit or delete them there.
+  They go to `text-input-<id>.json`.
+- If you save words in Google Translate (the "Saved" list with the star), the
+  extension copies that list to `google-translate-<id>.json` every 15 minutes.
 
-```bash
-git config core.hooksPath .githooks
-```
+The local MCP server reads both files through `get_new_input_from_Chrome_extension`
+and returns only the items it has not returned before. Ask the AI client for cards
+from your added texts or saved words, and it calls the tool first.
 
-Update `uv.lock` to newer releases. uv skips releases younger than 7 days, see
-`[tool.uv]` in `pyproject.toml`:
+The server remembers the returned items in `~/ankify/processed_text_input.json`
+and `~/ankify/processed_saved_phrases.json`, per extension file. Items you delete
+in the extension or remove from the Saved list are forgotten, so adding them again
+makes them new again. A missing extension file forgets nothing: you can delete
+`~/Downloads/ankify` at any time, and a Chrome profile that has not written its
+files yet does not matter. Delete the two files in `~/ankify` to start over.
 
-```bash
-uv lock --upgrade
-```
+The Google Translate part is unofficial. Google offers no API for the Saved list,
+so the extension reads the Saved page itself and can stop working when Google
+changes it.
 
-#### Tests
-Run all tests:
-```bash
-uv run pytest
-```
+## Automatic import into Anki
 
-The tests of the public server need Postgres. Without it they are skipped:
-```bash
-docker compose -f deployment/development/compose.yaml up -d --wait
-```
+The AI client calls `import_deck_into_Anki_desktop` with the file from
+`convert_TSV_to_Anki_deck`. The tool backs up your collection, imports the deck and
+syncs it to AnkiWeb, so the cards are on your phone a few seconds later.
 
-Run the fast tests only (skip the TTS provider tests):
-```bash
-uv run pytest tests/ --ignore=tests/unit/tts/test_tts_providers.py
-```
+**If Anki is closed**, you click nothing.
 
-The full TTS provider test (`tests/unit/tts/test_tts_providers.py`) generates MP3
-audio and asks Azure Speech-to-Text to transcribe it back. It calls the real
-services and takes several minutes. A failed call is repeated after a wait, see
-`tests/unit/tts/live_api_retries.py`.
+**If Anki is open**, you click once. Anki keeps all your cards in one file and locks it
+while it is open, so that no other program can damage it. Ankify cannot import the deck
+itself then. It passes the deck to Anki, Anki shows its Import dialog, and you click
+Import. The new cards sync when you close Anki or click Sync.
 
-On macOS the test converts MP3 to PCM with `afconvert`, a part of macOS. No extra
-install is needed.
+Requirements:
 
-On Linux, Azure Speech SDK needs GStreamer at runtime to read compressed audio
-such as MP3. Microsoft documents this compressed-audio GStreamer setup for Linux
-and Windows:
-https://learn.microsoft.com/azure/ai-services/speech-service/how-to-use-codec-compressed-audio-input-streams
+- Anki 23.12 or later, opened at least once.
+- To sync, sign in to AnkiWeb in Anki and keep its automatic sync on. With several
+  profiles, the one you opened last is used.
 
-Install GStreamer before running those tests on Linux:
+## TTS Providers
 
-```bash
-# Ubuntu/Debian
-sudo apt-get install -y libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
-```
+| Provider  | Package                            | Cost             | Notes                                                                              |
+| --------- | ---------------------------------- | ---------------- | ---------------------------------------------------------------------------------- |
+| Azure     | `httpx`                          | Paid (free tier) | The broadest language support. Good quality. "Neural" engines only.               |
+| AWS Polly | `boto3`                          | Paid (free tier) | Good quality for "Neural" engine. Worse for languages with "Standard" engine only. |
+| Edge      | `edge-tts`                       | Free             | Good quality, same to Azure. Unofficial, sometimes drops requests. Ankify repeats them. Texts that still fail stay silent. |
 
-GitHub Actions runs the tests in two workflows:
+From my (limited to English, German, and Russian) experience, all "Neural" engines create good enough pronunciation in 99.9% cases and good for learning. "Standard" engines are a bit worse and OK for native speakers to understand, but not good enough to learn a foreign language pronunciation. But "Standard" engines are only on AWS, so it's quite unlikely you'll use them anyway, while all the default options use providers with "Neural" engines.
 
-- `Tests` (`.github/workflows/test.yml`) runs format, lint and all tests except
-  the TTS provider test on every push and pull request.
-- `TTS provider test` (`.github/workflows/tts-provider-test.yml`) installs
-  GStreamer and runs the TTS provider test. It starts when a push to `main`
-  changes a file that the test depends on, once a week, and on a manual start
-  on the GitHub Actions page. The list of these files is in the workflow file.
+Edge TTS needs no setup. To use Azure or AWS Polly:
 
-Run a single test directory, file, or test:
-```bash
-uv run pytest tests/path/to/test_directory -v
-uv run pytest tests/path/to/test_file.py -v
-uv run pytest tests/path/to/test_file.py::test_name -v
-```
+1. Set the credentials of the provider as environment variables or in the file `.env`, see `.env.example`. The server uses Azure when it finds an Azure key. Without an Azure key, it uses AWS Polly when it finds an AWS key. The AWS user needs one IAM permission, see [docs/aws_iam_settings.md](docs/aws_iam_settings.md).
+2. For AWS Polly, add `"--extra", "tts-aws"` to the `args` in the configuration of your MCP client, right after `"--locked"`. uv installs the AWS library at the next start of the server. Azure needs no extra.
 
-#### Linter
-```bash
-uv run ruff check src/
-```
-
-## MCP Server
-
-### Local MCP Server (stdio)
-
-Add to your MCP client (Claude Desktop, Cursor, etc.) configuration:
-
-```json
-{
-  "mcpServers": {
-    "ankify": {
-      "command": "uv",
-      "args": [
-        "--directory",
-        "/path/to/ankify",
-        "run",
-        "python",
-        "-m",
-        "ankify.mcp.ankify_mcp_server"
-      ]
-    }
-  }
-}
-```
-
-### Public MCP Server (HTTP)
+## Public server (HTTP)
 
 The public server is in development. It speaks MCP over HTTP, so that AI clients on the web can reach it. App users sign in with a Google account. Only the accounts from the settings may sign in.
 
@@ -183,82 +159,9 @@ The MCP address is then `http://localhost:8000/mcp`.
 
 [deployment/README.md](deployment/README.md) describes how the public server runs on a Hetzner machine.
 
-### Tools
+## Development
 
-- `read_vocabulary_builder_skill` - returns the packaged Ankify skill. The AI client reads and follows it to build the vocabulary table. A call without arguments returns `SKILL.md`. A call with `reference_files` returns only the listed reference files, for example the file of one note type and the files of two languages.
-- `convert_TSV_to_Anki_deck` - convert a TSV vocabulary table to an `.apkg` file with TTS audio. The AI client should read the skill with `read_vocabulary_builder_skill` before calling this tool. When Edge TTS gives no audio for some texts, the deck still has all the cards, and the result lists the silent texts.
-- `import_deck_into_Anki_desktop` - imports the `.apkg` file into the Anki desktop app and syncs it to AnkiWeb, see below.
-- `get_new_input_from_Chrome_extension` - returns what the Chrome extension collected since the last call: the phrases you saved in Google Translate as a Markdown table, and the texts you added in the extension as a list. It needs the Chrome extension below.
-
-### Chrome extension: your own texts and Google Translate saved phrases
-
-The [chrome-extension](chrome-extension/README.md) collects input for the AI
-client in two ways and writes it to the folder `ankify` in your Downloads folder:
-
-- You can add any text yourself: paste or type it in the extension popup, or
-  select text on a web page and choose "Add to Ankify" in the right-click menu.
-  The popup lists the texts you added, and you can edit or delete them there.
-  They go to `text-input-<id>.json`.
-- If you save words in Google Translate (the "Saved" list with the star), the
-  extension copies that list to `google-translate-<id>.json` every 15 minutes.
-
-The local MCP server reads both files through `get_new_input_from_Chrome_extension`
-and returns only the items it has not returned before. Ask the AI client for cards
-from your added texts or saved words, and it calls the tool first.
-
-The server remembers the returned items in `~/ankify/processed_text_input.json`
-and `~/ankify/processed_saved_phrases.json`, per extension file. Items you delete
-in the extension or remove from the Saved list are forgotten, so adding them again
-makes them new again. A missing extension file forgets nothing: you can delete
-`~/Downloads/ankify` at any time, and a Chrome profile that has not written its
-files yet does not matter. Delete the two files in `~/ankify` to start over.
-
-The Google Translate part is unofficial. Google offers no API for the Saved list,
-so the extension reads the Saved page itself and can stop working when Google
-changes it.
-
-### Automatic import into Anki
-
-The AI client calls `import_deck_into_Anki_desktop` with the file from
-`convert_TSV_to_Anki_deck`. The tool backs up your collection, imports the deck and
-syncs it to AnkiWeb, so the cards are on your phone a few seconds later.
-
-**If Anki is closed**, you click nothing.
-
-**If Anki is open**, you click once. Anki keeps all your cards in one file and locks it
-while it is open, so that no other program can damage it. Ankify cannot import the deck
-itself then. It passes the deck to Anki, Anki shows its Import dialog, and you click
-Import. The new cards sync when you close Anki or click Sync.
-
-Requirements:
-
-- Anki 23.12 or later, opened at least once.
-- To sync, sign in to AnkiWeb in Anki and keep its automatic sync on. With several
-  profiles, the one you opened last is used.
-
-## TTS Providers
-
-| Provider  | Package                            | Cost             | Notes                                                                              |
-| --------- | ---------------------------------- | ---------------- | ---------------------------------------------------------------------------------- |
-| Azure     | `httpx`                          | Paid (free tier) | The broadest language support. Good quality. "Neural" engines only.               |
-| AWS Polly | `boto3`                          | Paid (free tier) | Good quality for "Neural" engine. Worse for languages with "Standard" engine only. |
-| Edge      | `edge-tts`                       | Free             | Good quality, same to Azure. Unofficial, sometimes drops requests. Ankify repeats them. Texts that still fail stay silent. |
-
-From my (limited to English, German, and Russian) experience, all "Neural" engines create good enough pronunciation in 99.9% cases and good for learning. "Standard" engines are a bit worse and OK for native speakers to understand, but not good enough to learn a foreign language pronunciation. But "Standard" engines are only on AWS, so it's quite unlikely you'll use them anyway, while all the default options use providers with "Neural" engines.
-
-Install specific providers:
-
-```bash
-uv pip install -e .[tts-azure]
-uv pip install -e .[tts-aws]
-uv pip install -e .[tts-edge]
-```
-
-## Environment Variables
-
-Provider credentials can be set via environment variables or `.env` file, see `.env.example`.
-
-The AWS user for AWS Polly needs one IAM permission, see [docs/aws_iam_settings.md](docs/aws_iam_settings.md).
+The commands and the rules for development are in [AGENTS.md](AGENTS.md).
 
 ## License
 
