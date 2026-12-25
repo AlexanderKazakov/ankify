@@ -12,6 +12,10 @@ The sign-in page shows one button per test account. A click signs this account i
 
 The tokens contain the account as readable text. So the stand-in can be restarted, and
 the public server still finds the account of an old token, like with Google.
+
+Google does not have the address /stand-in/state. A test changes there how long the
+access tokens work, and it reads how many of them the stand-in gave for refresh tokens.
+See `StandInGoogleRemote`.
 """
 
 import base64
@@ -26,6 +30,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
+import httpx
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -37,6 +42,10 @@ SIGN_IN_PATH = "/o/oauth2/v2/auth"
 TOKEN_PATH = "/token"
 EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
 
+# Google gives access tokens for one hour.
+ACCESS_TOKEN_SECONDS_OF_GOOGLE = 3599
+
+_STATE_PATH = "/stand-in/state"
 _ACCESS_TOKEN_START = "stand-in-access-token."
 _REFRESH_TOKEN_START = "stand-in-refresh-token."
 
@@ -72,8 +81,8 @@ class StandInGoogle:
         self._redirect_uri = redirect_uri
         self._accounts = {account.email: account for account in accounts}
         self._codes: dict[str, _Code] = {}
-        # Google gives access tokens for one hour. A test can shorten this time.
-        self.access_token_seconds = 3599
+        # A test can shorten this time.
+        self.access_token_seconds = ACCESS_TOKEN_SECONDS_OF_GOOGLE
         # How often the public server got a new access token with a refresh token.
         self.refreshed_access_tokens = 0
         self.app = Starlette(
@@ -83,6 +92,8 @@ class StandInGoogle:
                 Route(TOKEN_PATH, self._token, methods=["POST"]),
                 Route("/tokeninfo", self._token_info, methods=["GET"]),
                 Route("/oauth2/v2/userinfo", self._user_info, methods=["GET"]),
+                Route(_STATE_PATH, self._state, methods=["GET"]),
+                Route(_STATE_PATH, self._change_state, methods=["POST"]),
             ]
         )
 
@@ -103,6 +114,11 @@ class StandInGoogle:
         finally:
             server.should_exit = True
             thread.join()
+
+    def serve(self, port: int) -> None:
+        """Runs the stand-in until the process ends. In a container, the other
+        containers and the published port must reach it, so it listens everywhere."""
+        uvicorn.run(self.app, host="0.0.0.0", port=port, log_level="warning")
 
     # The sign-in page
 
@@ -255,6 +271,38 @@ class StandInGoogle:
                 "picture": "",
             }
         )
+
+    # The switches for the tests
+
+    async def _state(self, request: Request) -> Response:
+        return JSONResponse(
+            {
+                "access_token_seconds": self.access_token_seconds,
+                "refreshed_access_tokens": self.refreshed_access_tokens,
+            }
+        )
+
+    async def _change_state(self, request: Request) -> Response:
+        self.access_token_seconds = int((await request.json())["access_token_seconds"])
+        return await self._state(request)
+
+
+class StandInGoogleRemote:
+    """The switches of a running stand-in, for the tests. They work the same way for
+    a stand-in in a thread and for one in a container."""
+
+    def __init__(self, url: str) -> None:
+        self._state_url = url + _STATE_PATH
+
+    def set_access_token_seconds(self, seconds: int) -> None:
+        answer = httpx.post(self._state_url, json={"access_token_seconds": seconds})
+        answer.raise_for_status()
+
+    def refreshed_access_tokens(self) -> int:
+        """How often the public server got a new access token with a refresh token."""
+        answer = httpx.get(self._state_url)
+        answer.raise_for_status()
+        return answer.json()["refreshed_access_tokens"]
 
 
 _KEPT_PARAMETERS = (

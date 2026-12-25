@@ -1,0 +1,81 @@
+# The changes of deployment/production/compose.yaml for the live tests.
+# production_containers.py starts both files together:
+#
+#   docker compose -f deployment/production/compose.yaml -f live_tests/compose.yaml ...
+#
+# Everything that is not named here stays as on the Hetzner machine: the image, the
+# Caddy configuration, Postgres, the networks, the volumes and the limits of the
+# container of the public server.
+
+services:
+  caddy:
+    # Free ports, and only this computer reaches them.
+    ports: !override
+      - "127.0.0.1:${ANKIFY__LIVE_TESTS__HTTPS_PORT:?}:443"
+      - "127.0.0.1:${ANKIFY__LIVE_TESTS__HTTP_PORT:?}:80"
+    # A container that ends must not start again by itself. The tests should see it.
+    restart: "no"
+
+  ankify:
+    # The server code of the image, started with the stand-in Google. The image does
+    # not contain the live tests, so their folder comes from this computer.
+    working_dir: /live-tests
+    command:
+      - python
+      - -m
+      - live_tests.server_with_stand_in_google
+      - --stand-in-google
+      - http://127.0.0.1:${ANKIFY__LIVE_TESTS__STAND_IN_GOOGLE_PORT:?}
+      - --stand-in-google-from-server
+      - http://stand-in-google:8001
+    environment:
+      # The port is part of the address, because it is not 443.
+      ANKIFY__PUBLIC_SERVER__URL: https://mcp.${ANKIFY__DEPLOYMENT__DOMAIN:?}:${ANKIFY__LIVE_TESTS__HTTPS_PORT:?}
+      ANKIFY__USAGE_LIMITS__NOTES_PER_APP_USER_PER_DAY: ${ANKIFY__USAGE_LIMITS__NOTES_PER_APP_USER_PER_DAY:?}
+      # The log output of FastMCP breaks a line after this number of characters. With
+      # the default of 80, a test does not find a log message that is spread over two
+      # lines. On the Hetzner machine the default is used.
+      COLUMNS: "200"
+    volumes:
+      - ${ANKIFY__LIVE_TESTS__DIRECTORY:?}:/live-tests/live_tests:ro
+    restart: "no"
+
+  postgres:
+    restart: "no"
+
+  # The stand-in for Google. The public server reaches it inside the network `web`,
+  # the browser of the tests at the published port.
+  stand-in-google:
+    image: ${ANKIFY__DEPLOYMENT__IMAGE:?}
+    working_dir: /live-tests
+    command:
+      - python
+      - -m
+      - live_tests.stand_in_google_process
+      - --public-server
+      - https://mcp.${ANKIFY__DEPLOYMENT__DOMAIN:?}:${ANKIFY__LIVE_TESTS__HTTPS_PORT:?}
+      - --port
+      - "8001"
+    volumes:
+      - ${ANKIFY__LIVE_TESTS__DIRECTORY:?}:/live-tests/live_tests:ro
+    ports:
+      - "127.0.0.1:${ANKIFY__LIVE_TESTS__STAND_IN_GOOGLE_PORT:?}:8001"
+    # The health check of the image asks the public server, which does not run here.
+    healthcheck:
+      disable: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [web]
+
+  # The container of the public server without any change: it starts with the command
+  # of the image and would ask the real Google. One journey starts it and waits for
+  # the health check of the image. Nobody signs in there.
+  ankify-with-own-command:
+    extends:
+      # Compose reads this path from the folder of the first file, which is
+      # deployment/production.
+      file: compose.yaml
+      service: ankify
+    profiles: [own-command]
+    restart: "no"

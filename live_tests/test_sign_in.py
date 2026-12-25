@@ -2,11 +2,10 @@
 
 import asyncio
 
-import httpx
 import pytest
 from key_value.aio.stores.memory import MemoryStore
 
-from .conftest import OWNER, STRANGER, UNCONFIRMED
+from .accounts import OWNER, STRANGER, UNCONFIRMED
 from .mcp_client import SignInThroughBrowser, mcp_client
 
 PUBLIC_SERVER_TOOLS = {
@@ -28,7 +27,7 @@ async def test_mcp_client_signs_in_and_lists_the_tools(
 ):
     sign_in = new_sign_in(browser_context, OWNER, stand_in_google_url)
 
-    async with mcp_client(live_server.url, sign_in) as client:
+    async with mcp_client(live_server, sign_in) as client:
         tools = await client.list_tools()
 
     assert {tool.name for tool in tools} == PUBLIC_SERVER_TOOLS
@@ -42,13 +41,13 @@ async def test_second_client_with_the_kept_sign_in_needs_no_browser(
     first = SignInThroughBrowser(
         browser_context, OWNER, stand_in_google_url, token_storage
     )
-    async with mcp_client(live_server.url, first) as client:
+    async with mcp_client(live_server, first) as client:
         await client.list_tools()
 
     second = SignInThroughBrowser(
         browser_context, OWNER, stand_in_google_url, token_storage
     )
-    async with mcp_client(live_server.url, second) as client:
+    async with mcp_client(live_server, second) as client:
         tools = await client.list_tools()
 
     assert {tool.name for tool in tools} == PUBLIC_SERVER_TOOLS
@@ -58,7 +57,7 @@ async def test_second_client_with_the_kept_sign_in_needs_no_browser(
 async def test_request_without_sign_in_is_refused_and_says_where_to_sign_in(
     live_server,
 ):
-    async with httpx.AsyncClient() as http:
+    async with live_server.http_client() as http:
         response = await http.post(
             f"{live_server.url}/mcp",
             json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
@@ -81,7 +80,7 @@ async def test_account_that_may_not_use_the_server_is_refused(
     sign_in = new_sign_in(browser_context, account, stand_in_google_url)
 
     with pytest.raises(Exception) as error:
-        async with mcp_client(live_server.url, sign_in) as client:
+        async with mcp_client(live_server, sign_in) as client:
             await client.list_tools()
 
     assert "401" in str(error.value)
@@ -91,15 +90,17 @@ async def test_account_that_may_not_use_the_server_is_refused(
 
 
 async def test_mcp_client_keeps_working_after_the_end_of_its_access_token(
-    live_server, browser_context, stand_in_google, stand_in_google_url, monkeypatch
+    live_server,
+    browser_context,
+    stand_in_google,
+    stand_in_google_url,
+    access_tokens_for_2_seconds,
 ):
-    """Google gives access tokens for one hour. Here it is 2 seconds, so the MCP
-    client and the server must get new tokens with their refresh tokens."""
-    monkeypatch.setattr(stand_in_google, "access_token_seconds", 2)
-    refreshed_before = stand_in_google.refreshed_access_tokens
+    """The MCP client and the server must get new tokens with their refresh tokens."""
+    refreshed_before = stand_in_google.refreshed_access_tokens()
     sign_in = new_sign_in(browser_context, OWNER, stand_in_google_url)
 
-    async with mcp_client(live_server.url, sign_in) as client:
+    async with mcp_client(live_server, sign_in) as client:
         await client.list_tools()
         for _ in range(2):
             await asyncio.sleep(3)
@@ -107,19 +108,37 @@ async def test_mcp_client_keeps_working_after_the_end_of_its_access_token(
 
     assert {tool.name for tool in tools} == PUBLIC_SERVER_TOOLS
     assert sign_in.sign_ins_in_browser == 1
-    assert stand_in_google.refreshed_access_tokens >= refreshed_before + 2
+    assert stand_in_google.refreshed_access_tokens() >= refreshed_before + 2
 
 
-async def test_foreign_host_and_foreign_website_are_refused(live_server):
+async def test_address_with_a_slash_at_the_end_leads_to_the_public_address(
+    live_server,
+):
+    """The server sends /mcp/ to /mcp. Behind Caddy it gets the request without
+    HTTPS, and the new address must still start with https://."""
+    async with live_server.http_client() as http:
+        response = await http.post(f"{live_server.url}/mcp/")
+
+    assert response.status_code == 307
+    assert response.headers["Location"] == f"{live_server.url}/mcp"
+
+
+async def test_foreign_host_and_foreign_website_are_refused(
+    live_server, against_production_containers
+):
     """A website in the browser of an app user must not reach the server."""
-    address = live_server.url.replace("localhost", "127.0.0.1")
-    async with httpx.AsyncClient() as http:
+    async with live_server.http_client() as http:
         foreign_host = await http.post(
-            f"{address}/mcp", headers={"Host": "attacker.example"}
+            f"{live_server.url}/mcp", headers={"Host": "attacker.example"}
         )
         foreign_website = await http.post(
             f"{live_server.url}/mcp", headers={"Origin": "https://attacker.example"}
         )
 
-    assert foreign_host.status_code == 421
+    if against_production_containers:
+        # Caddy knows no site with this name. It answers itself, with nothing, and
+        # the server never gets the request.
+        assert (foreign_host.status_code, foreign_host.content) == (200, b"")
+    else:
+        assert foreign_host.status_code == 421
     assert foreign_website.status_code == 403

@@ -9,6 +9,7 @@ from key_value.aio.protocols import AsyncKeyValue
 from playwright.async_api import BrowserContext
 
 from .browser import approve_and_choose_account
+from .live_server import LiveServer
 
 SECONDS_FOR_SIGN_IN = 30
 
@@ -88,5 +89,9 @@ class SignInThroughBrowser(OAuth):
         return result
 
 
-def mcp_client(server_url: str, sign_in: SignInThroughBrowser) -> Client:
-    return Client(StreamableHttpTransport(f"{server_url}/mcp", auth=sign_in))
+def mcp_client(server: LiveServer, sign_in: SignInThroughBrowser) -> Client:
+    return Client(
+        StreamableHttpTransport(
+            f"{server.url}/mcp", auth=sign_in, verify=server.trusted_certificates
+        )
+    )

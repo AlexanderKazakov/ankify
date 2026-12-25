@@ -28,7 +28,7 @@ A second start module is the public server. It speaks MCP over HTTP for the Clau
 - **Chrome extension** (`chrome-extension/`) - Manifest V3, plain JavaScript, no build step. The popup (`popup.html`, `popup.js`) is where the app user adds texts. The list logic and the file format live in `text_input_store.js`, the Google Translate page parsing in `saved_page_parser.js`. The sign-in and the upload to a public server live in `public_server.js`. These three are pure modules without Chrome APIs. Tests run with `node --test chrome-extension/tests/*.test.js`.
 - **Anki desktop import** (`src/ankify/anki_desktop/`, tool `import_deck_into_Anki_desktop`) - imports the finished deck and syncs it without starting Anki. It uses Anki's own library (`anki` from PyPI) in the version of the installed Anki, in a separate environment in `~/ankify/anki-library`. `runs_with_anki_library/` runs in that environment, so it must not import ankify. The AnkiWeb sync key must not get into logs or results. A full sync is always the user's decision in Anki. Never touch the real collection in tests, use scratch collections.
 - **Deployment of the public server** (`deployment/`) - the image, the containers for the Hetzner machine and the script that creates the machine. `deployment/README.md` describes the steps. Every image is fixed by version and digest. All secrets are in one file on the machine. A new setting of the public server must also be added to `deployment/production/compose.yaml`, because each container gets only the settings that are listed there.
-- **Live tests** (`live_tests/`) - journeys of an app user against the real public server. The server runs as a process of its own with Postgres. A real MCP client signs in through a real Chromium. The Chrome extension runs in that Chromium. One small deck gets real speech from Azure. Only Google is replaced, by `stand_in_google.py`: its sign-in page shows test accounts, and a click signs one in. `server_with_stand_in_google.py` starts the unchanged server code with the addresses of the stand-in. The production code must not get a setting or a switch for these tests. `playground.py` starts the same server to try it by hand.
+- **Live tests** (`live_tests/`) - journeys of an app user against the real public server. A real MCP client signs in through a real Chromium. The Chrome extension runs in that Chromium. A few small decks get real speech from Azure. Only Google is replaced, by `stand_in_google.py`: its sign-in page shows test accounts, and a click signs one in. `server_with_stand_in_google.py` starts the unchanged server code with the addresses of the stand-in. The production code must not get a setting or a switch for these tests. The same journeys run against two servers. Without an option the server is a process on this computer (`server_process.py`). With `--production-containers` it is the containers of `deployment/production`: the image built from the code, Caddy with HTTPS and Postgres (`production_containers.py`). `live_tests/compose.yaml` holds the few changes of the production compose file for a test run. A journey uses the server only through the class `LiveServer`, so it works with both. `playground.py` starts the server process to try it by hand.
 - **TTS** (`src/ankify/tts/`) - `TTSManager` orchestrating Azure, AWS Polly, and Edge TTS providers. The code is async. The server creates one `TTSManager` at start. It owns the connections and the limit of parallel TTS requests for all decks together. Azure TTS uses the Azure REST API over `httpx`. Only the tests use the Azure Speech SDK. Edge TTS sometimes closes the connection without any audio. The `edge-tts` library repeats the request. Texts that still fail get no audio, the deck is built anyway, and the tool result lists the silent texts. When no text of the deck got audio for 30 seconds, or when the failed requests of the deck took 60 seconds in total, the remaining texts are not requested. Requests that fail at the same time count each with their own time. The deck fails only when there is no audio at all. With Azure and AWS Polly, one failed text fails the whole deck.
 - **Anki** (`src/ankify/anki/`) - Deck creation with `genanki`
 - **Settings** (`src/ankify/settings.py`) - Pydantic configuration
@@ -74,6 +74,9 @@ uv run playwright install --no-shell chromium
 # Live tests of the public server. They need Postgres. `uv run pytest` does not run them
 uv run pytest live_tests
 
+# The same live tests against the production containers. They need Docker and no other Postgres
+uv run pytest live_tests --production-containers
+
 # The public server with a stand-in for Google on http://localhost:8000/mcp, to try it by hand
 uv run python -m live_tests.playground
 ```
@@ -93,14 +96,30 @@ sudo apt-get install -y libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0
 Microsoft documents the GStreamer setup for Linux and Windows:
 https://learn.microsoft.com/azure/ai-services/speech-service/how-to-use-codec-compressed-audio-input-streams
 
-The live tests (`live_tests/`) take about one minute. Three of them send a few short
+The live tests (`live_tests/`) take about 40 seconds with the server process and
+about one minute with the production containers. Three of them send a few short
 texts to Azure Speech and are skipped without the Azure key. A failed test leaves
 pictures and the HTML of its browser pages and a Playwright trace in
 `live_tests/results/<test name>/`. The log of the server is
 `live_tests/results/server.log`, and pytest prints the part of the failed test.
 `--show-browser` shows the browser window. The browser of the tests reaches only this
-computer. The live tests do not cover the real Google sign-in, the Claude apps, ChatGPT,
-the image and Caddy. GitHub Actions does not run them.
+computer. The live tests do not cover the real Google sign-in, the Claude apps and
+ChatGPT. GitHub Actions does not run them.
+
+With `--production-containers` the run builds the image first. The first build takes
+some minutes, a later one a few seconds. The address is `https://mcp.localhost:<port>`,
+and only this computer reaches it. Caddy signs the certificate itself. The HTTP clients
+of the tests check it, and the browser of the tests accepts every certificate. Every
+run starts with empty volumes and removes its containers, networks and volumes at the
+end. The logs of all containers stay in `live_tests/results/`. All runs use the same
+names for their containers, so only one such run can work on a computer at a time. A
+second run removes the containers of the first one. Docker changes a network
+interface of the computer for every container that starts or ends. Chromium then
+closes its HTTP/2 connections, and a request that is open at this moment fails with
+`ERR_NETWORK_CHANGED`. So `production_containers.py` waits 3 seconds after such a
+change. A new method that starts or removes a container must do the same. These
+journeys do not cover `start-version.sh`, the two workflows of the public server, the
+Hetzner machine and a certificate from a real certificate authority.
 
 GitHub Actions has two workflows for tests. `Tests` (`.github/workflows/test.yml`) runs
 format, lint and all tests except the TTS provider test on every push to `main`
@@ -143,4 +162,4 @@ Default AWS region is `eu-central-1`. Default Azure region is `westeurope`. Bett
 
 Always when you change the code, check the tests for regressions, and add new tests when relevant.
 
-After a change of the public server, the sign-in, the usage limits, the database, the Chrome extension or `uv.lock`, also run the live tests and fix what they find. When a change adds something that an app user or an AI client can see on the public server, add a journey to `live_tests/`.
+After a change of the public server, the sign-in, the usage limits, the database, the Chrome extension or `uv.lock`, also run the live tests and fix what they find. After a change of `deployment/Dockerfile`, `deployment/production/`, `.dockerignore`, `uv.lock` or the packages in `pyproject.toml`, run them with `--production-containers` too. Run them this way also before a deployment. When a change adds something that an app user or an AI client can see on the public server, add a journey to `live_tests/`.

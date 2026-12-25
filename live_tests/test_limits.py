@@ -1,9 +1,15 @@
-"""The usage limits, as an AI client sees them."""
+"""The usage limits, as an AI client and the Chrome extension see them."""
+
+import json
+import uuid
 
 import pytest
 from fastmcp.exceptions import ToolError
 
-from .conftest import NOTES_PER_APP_USER_PER_DAY, OWNER, SECOND
+from ankify.mcp.extension_upload import MAX_UPLOAD_BYTES
+
+from .accounts import OWNER, SECOND, THIRD
+from .conftest import NOTES_PER_APP_USER_PER_DAY
 from .decks import convert, tsv_of
 
 
@@ -46,3 +52,35 @@ async def test_internal_error_text_stays_on_the_server(mcp_client_of, live_serve
 
     assert "klingon" in str(error.value).lower()
     assert "Traceback" not in str(error.value)
+
+
+async def test_largest_upload_of_the_extension_arrives_and_a_larger_one_is_refused(
+    live_server, mcp_client_of
+):
+    """Caddy and the server have each a limit for the size of a request. An upload
+    of the Chrome extension with the largest allowed size must pass both."""
+    file = {
+        "schema": 1,
+        "written_at": "2026-12-25T12:00:00.000Z",
+        "text_count": 1,
+        "texts": [{"text": "der Elefant", "added_at": "2026-12-25T12:00:00.000Z"}],
+    }
+    largest = json.dumps(file).encode().ljust(MAX_UPLOAD_BYTES)
+    # The address of a browser that no other test uses.
+    address = f"{live_server.url}/extension-input/{uuid.uuid4()}"
+
+    async with mcp_client_of(THIRD) as client, live_server.http_client() as http:
+        # The extension signs in like an MCP client, so the sign-in of this client
+        # works for an upload too.
+        sign_in = client.transport.auth
+        arrived = await http.put(f"{address}/text-input", content=largest, auth=sign_in)
+        new_input = await client.call_tool("get_new_input_from_Chrome_extension", {})
+        too_large = await http.put(
+            f"{address}/text-input", content=largest + b" ", auth=sign_in
+        )
+        deleted = await http.delete(address, auth=sign_in)
+
+    assert arrived.status_code == 204
+    assert "der Elefant" in new_input.data
+    assert too_large.status_code == 413
+    assert deleted.status_code == 204

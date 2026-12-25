@@ -1,6 +1,6 @@
 # Status of the public server
 
-Written on 2026-12-17, updated on 2026-12-24. The five changes in `openspec/changes/` belong together. Their order is `async-http-server`, `oauth-sign-in`, `hetzner-deployment`, `usage-limits`, `chrome-extension-server-input`.
+Written on 2026-12-17, updated on 2026-12-25. The five changes in `openspec/changes/` belong together. Their order is `async-http-server`, `oauth-sign-in`, `hetzner-deployment`, `usage-limits`, `chrome-extension-server-input`.
 
 ## Where the work stopped
 
@@ -18,17 +18,21 @@ An independent review found nine problems. All nine are fixed. Each fix in the p
 
 - The sign-in with the real Google service. The tests use a simulated Google, and the live tests use a stand-in Google with a real browser.
 - The script and the cloud-init file on a real Hetzner machine. They were tested with a simulated `hcloud` and in an Ubuntu container.
+- The script `start-version.sh`. It wants an image with a digest from a registry. The live tests start the same containers with `docker compose` directly.
 - The two new GitHub workflows. They run for the first time after a push.
 - The Chrome extension in the Google Chrome of an app user. The live tests run it in the Chromium of Playwright. They do not cover the question for the permission, the right-click menu and the saved phrases of Google Translate.
 - The connection with the Claude apps and with ChatGPT.
 
 ## Live tests
 
-Since 2026-12-24 the folder `live_tests/` has 19 journeys of an app user. `uv run pytest live_tests` runs them in about 40 seconds. `AGENTS.md` describes the commands and the rule for coding agents.
+The folder `live_tests/` has 23 journeys of an app user. `AGENTS.md` describes the commands and the rule for coding agents. The journeys run against two servers:
+
+- `uv run pytest live_tests` runs 21 of them against the server as a process on the developer's computer. This takes about 40 seconds.
+- `uv run pytest live_tests --production-containers` runs all 23 against the containers of `deployment/production`. This takes about one minute.
 
 These parts are real in the live tests:
 
-- The server runs as a process of its own, started by the same code as in production, with Postgres.
+- The server is started by the same code as in production, with Postgres. It runs as a process of its own or in the production containers.
 - An MCP client of FastMCP signs in through Chromium and clicks the pages of the sign-in.
 - The Chrome extension runs in that Chromium. It connects, signs in and uploads.
 - Three small decks get speech from Azure.
@@ -44,12 +48,41 @@ The journeys cover these points:
 - **Restart:** a connected MCP client and a deck link work after a restart of the server.
 - **Chrome extension:** the AI client gets each added text once. A disconnect deletes the input on the server. The popup shows that the server refuses an account.
 - **Foreign host and foreign website:** both are refused.
+- **Upload of the extension:** an upload with the largest allowed size arrives, and a larger one is refused.
+- **Address with a slash at the end:** the server sends `/mcp/` to `/mcp` at the public address.
 
-All 19 journeys passed at the first complete run. They found no error in the server.
+`uv run python -m live_tests.playground` starts the server process to try it by hand, without a Google account.
 
-`uv run python -m live_tests.playground` starts the same server to try it by hand, without a Google account.
+### The production containers
 
-Two more levels are planned and not built: the same journeys against the image with Caddy and HTTPS, and Claude Code as the AI client.
+Since 2026-12-25 the same journeys run against the production containers. The run builds the image from the code with `deployment/Dockerfile`. Then it starts Caddy, the public server and Postgres with `deployment/production/compose.yaml`. The file `live_tests/compose.yaml` changes only this:
+
+- Caddy publishes free ports that only this computer reaches. The address is `https://mcp.localhost:<port>`.
+- The container of the public server starts the server code of the image through `server_with_stand_in_google.py`. One more container runs the stand-in Google.
+- No container starts again by itself.
+
+So these parts of production are tested now:
+
+- The image has all packages and files that the server needs. The server runs there without write access to its file system, as the user `ankify`.
+- Caddy gives HTTPS and passes the requests on. The server builds its addresses with `https://`.
+- The sign-in works with HTTPS, in the MCP client and in the Chrome extension.
+- A deployment removes the container of the server and creates a new one. The decks, the sign-ins and the input of the extension stay.
+- The server stops after SIGTERM before Docker kills it.
+- The limit of Caddy for the size of a request fits to the limit of the server.
+- Caddy sends an address without HTTPS to HTTPS.
+- The image starts with its own command and passes its health check. The deployment script waits for this health check.
+- No log of the server and of Caddy contains a deck link.
+
+Three errors were put into the code on purpose: a missing `forwarded_allow_ips` in the server, a wrong start command in `Dockerfile`, and a limit of 1 MB in the `Caddyfile`. The journeys against the containers found all three. The journeys against the server process found none of them.
+
+### What the live tests found
+
+They found no error in the server. They showed two things:
+
+- The log of the server in the container breaks every line after 80 characters. So a long message is spread over two lines, and a search with `grep` does not find it. The log output of FastMCP does this when the output is not a terminal. The live tests set `COLUMNS=200` for their server. The production containers do not have this. It is not decided how to change it.
+- A second request with the same sign-in answer of Google fails with `invalid transaction ID`. This is correct, because every answer works one time. A browser that repeats the request after a network error shows this error page, and the app user must start the sign-in again.
+
+One more level is planned and not built: Claude Code as the AI client.
 
 ## Edge TTS
 

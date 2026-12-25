@@ -5,6 +5,7 @@ import json
 import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import pytest_asyncio
@@ -12,25 +13,24 @@ from fastmcp import Client
 from key_value.aio.stores.memory import MemoryStore
 from playwright.async_api import BrowserContext, Page, Playwright, expect
 
-from .browser import ONLY_THIS_COMPUTER, approve_and_choose_account, keep_pages
+from .accounts import OWNER, SECOND, STRANGER, THIRD
+from .browser import approve_and_choose_account, keep_pages
 from .conftest import (
     MILLISECONDS_FOR_BROWSER_STEP,
-    OWNER,
-    SECOND,
-    STRANGER,
-    THIRD,
-    results_directory_of,
     has_failed,
+    results_directory_of,
 )
-from .live_server import PROJECT_DIRECTORY
+from .live_server import PROJECT_DIRECTORY, LiveServer
 from .mcp_client import SignInThroughBrowser, mcp_client
 
 SECONDS_FOR_UPLOAD = 10
 
 
 @pytest.fixture(scope="session")
-def extension_directory(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A copy of the extension that may reach localhost from the start.
+def extension_directory(
+    tmp_path_factory: pytest.TempPathFactory, live_server: LiveServer
+) -> Path:
+    """A copy of the extension that may reach the live server from the start.
 
     The real extension asks the app user for this permission. No test can click
     the answer, because Chrome shows the question outside of the page.
@@ -43,8 +43,12 @@ def extension_directory(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     manifest_file = directory / "manifest.json"
     manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-    manifest["optional_host_permissions"].remove("http://localhost/*")
-    manifest["host_permissions"].append("http://localhost/*")
+    address = urlsplit(live_server.url)
+    # A permission of Chrome has no port.
+    permission = f"{address.scheme}://{address.hostname}/*"
+    if permission in manifest["optional_host_permissions"]:
+        manifest["optional_host_permissions"].remove(permission)
+    manifest["host_permissions"].append(permission)
     manifest_file.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return directory
 
@@ -53,6 +57,7 @@ def extension_directory(tmp_path_factory: pytest.TempPathFactory) -> Path:
 async def browser_with_extension(
     playwright: Playwright,
     headless: bool,
+    browser_arguments: list[str],
     extension_directory: Path,
     tmp_path: Path,
     request: pytest.FixtureRequest,
@@ -63,7 +68,7 @@ async def browser_with_extension(
         channel="chromium",
         headless=headless,
         args=[
-            ONLY_THIS_COMPUTER,
+            *browser_arguments,
             f"--disable-extensions-except={extension_directory}",
             f"--load-extension={extension_directory}",
         ],
@@ -134,7 +139,7 @@ async def test_ai_client_gets_each_text_of_the_extension_once(
 
     await connect(popup, live_server.url, OWNER, stand_in_google_url)
 
-    host = live_server.url.removeprefix("http://")
+    host = urlsplit(live_server.url).netloc
     await expect(popup.locator("#server-status")).to_have_text(f"Sends to {host}")
     await expect(popup.locator("#server-error")).to_be_hidden()
 
@@ -179,19 +184,18 @@ async def test_extension_uploads_after_the_end_of_its_access_token(
     browser_context,
     stand_in_google,
     stand_in_google_url,
-    monkeypatch,
+    access_tokens_for_2_seconds,
 ):
-    """With access tokens for 2 seconds, the extension needs a new one for every
-    upload. Each refresh token works one time."""
-    monkeypatch.setattr(stand_in_google, "access_token_seconds", 2)
-    refreshed_before = stand_in_google.refreshed_access_tokens
+    """The extension needs a new access token for every upload. Each refresh token
+    works one time."""
+    refreshed_before = stand_in_google.refreshed_access_tokens()
     popup = await open_popup(browser_with_extension)
     await connect(popup, live_server.url, THIRD, stand_in_google_url)
     sign_in = SignInThroughBrowser(
         browser_context, THIRD, stand_in_google_url, token_storage=MemoryStore()
     )
 
-    async with mcp_client(live_server.url, sign_in) as client:
+    async with mcp_client(live_server, sign_in) as client:
         for text in ["die Ameise", "der Käfer", "die Libelle"]:
             await asyncio.sleep(3)
             await add_text(popup, text)
@@ -200,7 +204,7 @@ async def test_extension_uploads_after_the_end_of_its_access_token(
     await expect(popup.locator("#server-error")).to_be_hidden()
     await expect(popup.locator("#write-error")).to_be_hidden()
     # The extension and the MCP client, each for 3 texts.
-    assert stand_in_google.refreshed_access_tokens >= refreshed_before + 6
+    assert stand_in_google.refreshed_access_tokens() >= refreshed_before + 6
 
 
 async def test_extension_shows_that_the_server_refuses_the_account(

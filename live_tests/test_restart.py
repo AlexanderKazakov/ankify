@@ -2,9 +2,7 @@
 
 import asyncio
 
-import httpx
-
-from .conftest import OWNER
+from .accounts import OWNER
 from .decks import convert, tsv_of
 
 
@@ -27,7 +25,7 @@ async def test_deck_link_works_after_a_restart(real_speech, live_server, mcp_cli
 
     await asyncio.to_thread(live_server.restart)
 
-    async with httpx.AsyncClient() as http:
+    async with live_server.http_client() as http:
         download = await http.get(link)
     assert download.status_code == 200
     assert len(download.content) > 2_000

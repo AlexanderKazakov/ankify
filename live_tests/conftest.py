@@ -1,12 +1,18 @@
-"""The live tests: the real public server as a process, a real MCP client, a real browser.
+"""The live tests: the real public server, a real MCP client, a real browser.
 
 Only Google is replaced, by `stand_in_google.py`. Run them with
 
     uv run pytest live_tests
+    uv run pytest live_tests --production-containers
 
-They need Postgres from deployment/development/compose.yaml and the Chromium of
-Playwright (`uv run playwright install --no-shell chromium`). `--show-browser` shows
-the browser window. A failed test leaves its files in live_tests/results/.
+The first command runs the server as a process on this computer. It needs Postgres
+from deployment/development/compose.yaml. The second command runs the same journeys
+against the containers of deployment/production: the image, Caddy with HTTPS and
+Postgres. It needs Docker.
+
+Both need the Chromium of Playwright (`uv run playwright install --no-shell chromium`).
+`--show-browser` shows the browser window. A failed test leaves its files in
+live_tests/results/.
 """
 
 import os
@@ -24,26 +30,22 @@ from playwright.async_api import Browser, BrowserContext, Playwright, async_play
 from tests.database_fixture import new_test_database
 from tests.unit.mcp.public_server_for_tests import free_port
 
-from .browser import ONLY_THIS_COMPUTER, keep_pages
-from .live_server import PROJECT_DIRECTORY, LiveServer
+from .accounts import (
+    ALLOWED_EMAILS,
+    GOOGLE_CLIENT_ID,
+    GOOGLE_CLIENT_SECRET,
+    stand_in_google_for,
+)
+from .browser import ACCEPTS_EVERY_CERTIFICATE, ONLY_THIS_COMPUTER, keep_pages
+from .live_server import PROJECT_DIRECTORY, HiddenValues, LiveServer
 from .mcp_client import SignInThroughBrowser, mcp_client
-from .stand_in_google import StandInAccount, StandInGoogle
+from .production_containers import ProductionContainers
+from .server_process import ServerProcess, server_process_url
+from .stand_in_google import ACCESS_TOKEN_SECONDS_OF_GOOGLE, StandInGoogleRemote
 
 load_dotenv()
 
 RESULTS_DIRECTORY = PROJECT_DIRECTORY / "live_tests" / "results"
-
-# The test accounts of the stand-in Google.
-OWNER = "owner@example.com"
-SECOND = "second@example.com"
-THIRD = "third@example.com"
-# On the list of the server, but Google did not confirm the email address.
-UNCONFIRMED = "unconfirmed@example.com"
-# Not on the list of the server.
-STRANGER = "stranger@example.com"
-
-GOOGLE_CLIENT_ID = "live-test-client-id"
-GOOGLE_CLIENT_SECRET = "live-test-client-secret"
 
 # Small enough that a test reaches it with two tiny decks. All tests together make
 # fewer notes than this with one account, except the test of this limit.
@@ -61,6 +63,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--show-browser",
         action="store_true",
         help="Show the browser window of the live tests.",
+    )
+    parser.addoption(
+        "--production-containers",
+        action="store_true",
+        help="Run the live tests against the containers of deployment/production: "
+        "the image, Caddy with HTTPS and Postgres.",
     )
 
 
@@ -105,6 +113,31 @@ def results_directory() -> Path:
     return RESULTS_DIRECTORY
 
 
+@pytest.fixture(scope="session")
+def against_production_containers(request: pytest.FixtureRequest) -> bool:
+    return request.config.getoption("--production-containers")
+
+
+@pytest.fixture(scope="session")
+def server_settings() -> HiddenValues:
+    """The ANKIFY__ settings of the server that are the same for the process and for
+    the containers, without `ANKIFY__`."""
+    settings = HiddenValues(
+        {
+            "SIGN_IN__GOOGLE_CLIENT_ID": GOOGLE_CLIENT_ID,
+            "SIGN_IN__GOOGLE_CLIENT_SECRET": GOOGLE_CLIENT_SECRET,
+            "SIGN_IN__ALLOWED_EMAILS": ALLOWED_EMAILS,
+            # Without a key the server does not start. The tests with speech are
+            # skipped.
+            "PROVIDERS__AZURE__SUBSCRIPTION_KEY": _AZURE_KEY or "no-azure-key",
+            "USAGE_LIMITS__NOTES_PER_APP_USER_PER_DAY": str(NOTES_PER_APP_USER_PER_DAY),
+        }
+    )
+    if _AZURE_REGION:
+        settings["PROVIDERS__AZURE__REGION"] = _AZURE_REGION
+    return settings
+
+
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def live_database_url() -> AsyncIterator[str]:
     try:
@@ -116,62 +149,84 @@ async def live_database_url() -> AsyncIterator[str]:
 
 
 @pytest.fixture(scope="session")
-def server_port() -> int:
-    return free_port()
+def server_process(
+    results_directory: Path, live_database_url: str, server_settings: HiddenValues
+) -> Iterator[ServerProcess]:
+    """The server as a process on this computer, with the stand-in Google in a
+    thread."""
+    port = free_port()
+    stand_in_google = stand_in_google_for(server_process_url(port))
+    with stand_in_google.running(free_port()) as stand_in_google_url:
+        server = ServerProcess(
+            port=port,
+            stand_in_google_url=stand_in_google_url,
+            log_file=results_directory / "server.log",
+            settings=HiddenValues(
+                {
+                    "PUBLIC_SERVER__DECKS_DIRECTORY": str(results_directory / "decks"),
+                    "DATABASE__URL": live_database_url,
+                    **server_settings,
+                }
+            ),
+        )
+        server.start()
+        try:
+            yield server
+        finally:
+            server.stop()
 
 
 @pytest.fixture(scope="session")
-def stand_in_google(server_port: int) -> StandInGoogle:
-    return StandInGoogle(
-        client_id=GOOGLE_CLIENT_ID,
-        client_secret=GOOGLE_CLIENT_SECRET,
-        redirect_uri=f"http://localhost:{server_port}/auth/callback",
-        accounts=[
-            StandInAccount(OWNER, "stand-in-account-1"),
-            StandInAccount(SECOND, "stand-in-account-2"),
-            StandInAccount(THIRD, "stand-in-account-3"),
-            StandInAccount(UNCONFIRMED, "stand-in-account-4", email_verified=False),
-            StandInAccount(STRANGER, "stand-in-account-5"),
-        ],
+def production_containers(
+    against_production_containers: bool,
+    results_directory: Path,
+    server_settings: HiddenValues,
+) -> Iterator[ProductionContainers]:
+    """The containers of deployment/production on this computer. A test that asks for
+    them is skipped in a run with the server process."""
+    if not against_production_containers:
+        pytest.skip("Only with --production-containers")
+    containers = ProductionContainers(
+        https_port=free_port(),
+        http_port=free_port(),
+        stand_in_google_port=free_port(),
+        results_directory=results_directory,
+        settings=server_settings,
     )
-
-
-@pytest.fixture(scope="session")
-def stand_in_google_url(stand_in_google: StandInGoogle) -> Iterator[str]:
-    with stand_in_google.running(free_port()) as url:
-        yield url
+    containers.start()
+    try:
+        yield containers
+    finally:
+        containers.stop()
 
 
 @pytest.fixture(scope="session")
 def live_server(
-    results_directory: Path,
-    live_database_url: str,
-    server_port: int,
-    stand_in_google_url: str,
-) -> Iterator[LiveServer]:
-    settings = {
-        "PUBLIC_SERVER__DECKS_DIRECTORY": str(results_directory / "decks"),
-        "DATABASE__URL": live_database_url,
-        "SIGN_IN__GOOGLE_CLIENT_ID": GOOGLE_CLIENT_ID,
-        "SIGN_IN__GOOGLE_CLIENT_SECRET": GOOGLE_CLIENT_SECRET,
-        "SIGN_IN__ALLOWED_EMAILS": f"{OWNER}, {SECOND}, {THIRD}, {UNCONFIRMED}",
-        # Without a key the server does not start. The tests with speech are skipped.
-        "PROVIDERS__AZURE__SUBSCRIPTION_KEY": _AZURE_KEY or "no-azure-key",
-        "USAGE_LIMITS__NOTES_PER_APP_USER_PER_DAY": str(NOTES_PER_APP_USER_PER_DAY),
-    }
-    if _AZURE_REGION:
-        settings["PROVIDERS__AZURE__REGION"] = _AZURE_REGION
-    server = LiveServer(
-        port=server_port,
-        stand_in_google_url=stand_in_google_url,
-        log_file=results_directory / "server.log",
-        settings=settings,
+    request: pytest.FixtureRequest, against_production_containers: bool
+) -> LiveServer:
+    """The public server of this run."""
+    return request.getfixturevalue(
+        "production_containers" if against_production_containers else "server_process"
     )
-    server.start()
-    try:
-        yield server
-    finally:
-        server.stop()
+
+
+@pytest.fixture(scope="session")
+def stand_in_google_url(live_server: LiveServer) -> str:
+    return live_server.stand_in_google_url
+
+
+@pytest.fixture(scope="session")
+def stand_in_google(stand_in_google_url: str) -> StandInGoogleRemote:
+    return StandInGoogleRemote(stand_in_google_url)
+
+
+@pytest.fixture
+def access_tokens_for_2_seconds(stand_in_google: StandInGoogleRemote) -> Iterator[None]:
+    """Google gives access tokens for one hour. In a test with this fixture they end
+    after 2 seconds, so the server and its clients must get new ones."""
+    stand_in_google.set_access_token_seconds(2)
+    yield
+    stand_in_google.set_access_token_seconds(ACCESS_TOKEN_SECONDS_OF_GOOGLE)
 
 
 @pytest.fixture
@@ -208,13 +263,23 @@ def headless(request: pytest.FixtureRequest) -> bool:
     return not request.config.getoption("--show-browser")
 
 
+@pytest.fixture(scope="session")
+def browser_arguments(against_production_containers: bool) -> list[str]:
+    """For every Chromium that the tests start."""
+    if against_production_containers:
+        return [ONLY_THIS_COMPUTER, ACCEPTS_EVERY_CERTIFICATE]
+    return [ONLY_THIS_COMPUTER]
+
+
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
-async def browser(playwright: Playwright, headless: bool) -> AsyncIterator[Browser]:
+async def browser(
+    playwright: Playwright, headless: bool, browser_arguments: list[str]
+) -> AsyncIterator[Browser]:
     browser = await playwright.chromium.launch(
         # The complete Chromium and not the smaller browser without a window.
         channel="chromium",
         headless=headless,
-        args=[ONLY_THIS_COMPUTER],
+        args=browser_arguments,
     )
     yield browser
     await browser.close()
@@ -265,6 +330,6 @@ def mcp_client_of(
             stand_in_google_url,
             token_storage=sign_ins.setdefault(account, MemoryStore()),
         )
-        return mcp_client(live_server.url, sign_in)
+        return mcp_client(live_server, sign_in)
 
     return client

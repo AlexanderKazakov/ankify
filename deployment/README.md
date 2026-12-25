@@ -123,6 +123,14 @@ ssh root@<address> "cd /opt/ankify && docker compose --env-file secrets.env --en
 
 ## Test the production containers on your computer
 
+The live tests do this by themselves. They build the image, start the containers with a stand-in for Google and run the journeys of an app user against `https://mcp.localhost:<port>`. `AGENTS.md` describes them:
+
+```bash
+uv run pytest live_tests --production-containers
+```
+
+To start the containers by hand, with the real Google sign-in:
+
 1. Build the image with the command from `Dockerfile`.
 2. Copy `production/` to the folder `tmp/local-deployment`, which Git ignores.
 3. Copy `secrets.env.example` to `secrets.env` in that folder. Use the domain `localhost` and invented values.

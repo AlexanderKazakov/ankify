@@ -2,9 +2,7 @@
 
 import re
 
-import httpx
-
-from .conftest import OWNER
+from .accounts import OWNER
 from .decks import convert, is_mp3, read_deck
 
 
@@ -37,10 +35,12 @@ async def test_deck_with_real_speech_downloads_and_opens(
         link,
     )
     # The app user opens the link in a browser, without the sign-in of the AI client.
-    async with httpx.AsyncClient() as http:
+    async with live_server.http_client() as http:
         download = await http.get(link)
     assert download.status_code == 200
     assert "attachment" in download.headers["Content-Disposition"]
+    # The link works without sign-in, so no log may contain it.
+    assert link.rsplit("/", 1)[1] not in live_server.log_text_of_all_programs()
 
     deck = read_deck(download.content)
     assert len(deck.notes) == 2
