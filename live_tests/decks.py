@@ -1,6 +1,7 @@
 """Makes decks through an MCP client and reads the deck files."""
 
 import json
+import re
 import sqlite3
 import tempfile
 import zipfile
@@ -22,6 +23,12 @@ async def convert(client: Client, tsv: str, deck_name: str = "Live test") -> str
         {"tsv_vocabulary": tsv, "note_type": "basic", "deck_name": deck_name},
     )
     return result.data
+
+
+def deck_link_in(text: str) -> str:
+    """The one link to a deck file in a text, like a tool result."""
+    [link] = set(re.findall(r"https?://[^\s\"'<>()\[\]]+\.apkg", text))
+    return link
 
 
 @dataclass

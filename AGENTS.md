@@ -28,7 +28,7 @@ A second start module is the public server. It speaks MCP over HTTP for the Clau
 - **Chrome extension** (`chrome-extension/`) - Manifest V3, plain JavaScript, no build step. The popup (`popup.html`, `popup.js`) is where the app user adds texts. The list logic and the file format live in `text_input_store.js`, the Google Translate page parsing in `saved_page_parser.js`. The sign-in and the upload to a public server live in `public_server.js`. These three are pure modules without Chrome APIs. Tests run with `node --test chrome-extension/tests/*.test.js`.
 - **Anki desktop import** (`src/ankify/anki_desktop/`, tool `import_deck_into_Anki_desktop`) - imports the finished deck and syncs it without starting Anki. It uses Anki's own library (`anki` from PyPI) in the version of the installed Anki, in a separate environment in `~/ankify/anki-library`. `runs_with_anki_library/` runs in that environment, so it must not import ankify. The AnkiWeb sync key must not get into logs or results. A full sync is always the user's decision in Anki. Never touch the real collection in tests, use scratch collections.
 - **Deployment of the public server** (`deployment/`) - the image, the containers for the Hetzner machine and the script that creates the machine. `deployment/README.md` describes the steps. Every image is fixed by version and digest. All secrets are in one file on the machine. A new setting of the public server must also be added to `deployment/production/compose.yaml`, because each container gets only the settings that are listed there.
-- **Live tests** (`live_tests/`) - journeys of an app user against the real public server. A real MCP client signs in through a real Chromium. The Chrome extension runs in that Chromium. A few small decks get real speech from Azure. Only Google is replaced, by `stand_in_google.py`: its sign-in page shows test accounts, and a click signs one in. `server_with_stand_in_google.py` starts the unchanged server code with the addresses of the stand-in. The production code must not get a setting or a switch for these tests. The same journeys run against two servers. Without an option the server is a process on this computer (`server_process.py`). With `--production-containers` it is the containers of `deployment/production`: the image built from the code, Caddy with HTTPS and Postgres (`production_containers.py`). `live_tests/compose.yaml` holds the few changes of the production compose file for a test run. A journey uses the server only through the class `LiveServer`, so it works with both. `playground.py` starts the server process to try it by hand.
+- **Live tests** (`live_tests/`) - journeys of an app user against the real public server. A real MCP client signs in through a real Chromium. The Chrome extension runs in that Chromium. A few small decks get real speech from Azure. Only Google is replaced, by `stand_in_google.py`: its sign-in page shows test accounts, and a click signs one in. `server_with_stand_in_google.py` starts the unchanged server code with the addresses of the stand-in. The production code must not get a setting or a switch for these tests. The same journeys run against two servers. Without an option the server is a process on this computer (`server_process.py`). With `--production-containers` it is the containers of `deployment/production`: the image built from the code, Caddy with HTTPS and Postgres (`production_containers.py`). `live_tests/compose.yaml` holds the few changes of the production compose file for a test run. A journey uses the server only through the class `LiveServer`, so it works with both. With `--ai-client` three more journeys run (`test_ai_client.py`). In them a real AI model is the AI client: Claude Code gets the messages of an app user, and the model calls the tools by itself (`claude_code.py`). `playground.py` starts the server process to try it by hand.
 - **TTS** (`src/ankify/tts/`) - `TTSManager` orchestrating Azure, AWS Polly, and Edge TTS providers. The code is async. The server creates one `TTSManager` at start. It owns the connections and the limit of parallel TTS requests for all decks together. Azure TTS uses the Azure REST API over `httpx`. Only the tests use the Azure Speech SDK. Edge TTS sometimes closes the connection without any audio. The `edge-tts` library repeats the request. Texts that still fail get no audio, the deck is built anyway, and the tool result lists the silent texts. When no text of the deck got audio for 30 seconds, or when the failed requests of the deck took 60 seconds in total, the remaining texts are not requested. Requests that fail at the same time count each with their own time. The deck fails only when there is no audio at all. With Azure and AWS Polly, one failed text fails the whole deck.
 - **Anki** (`src/ankify/anki/`) - Deck creation with `genanki`
 - **Settings** (`src/ankify/settings.py`) - Pydantic configuration
@@ -77,6 +77,9 @@ uv run pytest live_tests
 # The same live tests against the production containers. They need Docker and no other Postgres
 uv run pytest live_tests --production-containers
 
+# The live tests with the journeys of a real AI model. They need Claude Code with a sign-in
+uv run pytest live_tests --ai-client
+
 # The public server with a stand-in for Google on http://localhost:8000/mcp, to try it by hand
 uv run python -m live_tests.playground
 ```
@@ -121,6 +124,28 @@ change. A new method that starts or removes a container must do the same. These
 journeys do not cover `start-version.sh`, the two workflows of the public server, the
 Hetzner machine and a certificate from a real certificate authority.
 
+With `--ai-client` three more journeys run. In the other live tests the test calls
+the tools itself. Here a real model decides which tools it calls. So these journeys
+show whether the tool names, the tool descriptions, the instructions of the server
+and the skill lead a model to the right steps. They check the tool calls and the
+deck, and not the words of the model. Claude Code runs like a chat website and not
+like a coding agent: in an empty folder, without its own tools, without the settings
+and the connectors of the person, and with the public server as its only MCP server.
+It does not sign in itself. The test gives it the access token of a sign-in through
+the browser. Claude Code saves a transcript of every conversation in
+`~/.claude/projects/`, and the test reads the tool calls from that file. Each journey
+writes its conversation to `live_tests/results/<test name>/conversation-1.md`. The
+transcript of a passed journey is removed. The transcript of a failed journey stays,
+and the report names the file. These journeys take about 30 seconds and use the
+Claude account of this computer. The end of the run shows the cost in the prices of
+the Claude API, about 0.10 US dollars with the default model `sonnet`.
+`--ai-client-model` takes another model, for example `haiku`. The model `haiku`
+builds the deck without the review of the table in about half of the conversations,
+so the first journey often fails with it. The answers of a model are different in
+every run. So a journey can fail without a change in the code. Read the
+conversation before you change something. These journeys run only with the server
+process.
+
 GitHub Actions has two workflows for tests. `Tests` (`.github/workflows/test.yml`) runs
 format, lint and all tests except the TTS provider test on every push to `main`
 and on every pull request. `TTS
@@ -162,4 +187,4 @@ Default AWS region is `eu-central-1`. Default Azure region is `westeurope`. Bett
 
 Always when you change the code, check the tests for regressions, and add new tests when relevant.
 
-After a change of the public server, the sign-in, the usage limits, the database, the Chrome extension or `uv.lock`, also run the live tests and fix what they find. After a change of `deployment/Dockerfile`, `deployment/production/`, `.dockerignore`, `uv.lock` or the packages in `pyproject.toml`, run them with `--production-containers` too. Run them this way also before a deployment. When a change adds something that an app user or an AI client can see on the public server, add a journey to `live_tests/`.
+After a change of the public server, the sign-in, the usage limits, the database, the Chrome extension or `uv.lock`, also run the live tests and fix what they find. After a change of `deployment/Dockerfile`, `deployment/production/`, `.dockerignore`, `uv.lock` or the packages in `pyproject.toml`, run them with `--production-containers` too. Run them this way also before a deployment. After a change of something that the AI client reads, run them with `--ai-client` too: a tool name, a tool description, a tool result, an error text for the AI client, the instructions of the server, or a file of the skill. When a change adds something that an app user or an AI client can see on the public server, add a journey to `live_tests/`.

@@ -21,14 +21,15 @@ An independent review found nine problems. All nine are fixed. Each fix in the p
 - The script `start-version.sh`. It wants an image with a digest from a registry. The live tests start the same containers with `docker compose` directly.
 - The two new GitHub workflows. They run for the first time after a push.
 - The Chrome extension in the Google Chrome of an app user. The live tests run it in the Chromium of Playwright. They do not cover the question for the permission, the right-click menu and the saved phrases of Google Translate.
-- The connection with the Claude apps and with ChatGPT.
+- The connection with the Claude apps and with ChatGPT. The live tests use Claude Code as the AI client, and it does not sign in itself there.
 
 ## Live tests
 
-The folder `live_tests/` has 23 journeys of an app user. `AGENTS.md` describes the commands and the rule for coding agents. The journeys run against two servers:
+The folder `live_tests/` has 26 journeys of an app user. `AGENTS.md` describes the commands and the rule for coding agents. The journeys run against two servers:
 
 - `uv run pytest live_tests` runs 21 of them against the server as a process on the developer's computer. This takes about 40 seconds.
-- `uv run pytest live_tests --production-containers` runs all 23 against the containers of `deployment/production`. This takes about one minute.
+- `uv run pytest live_tests --production-containers` runs 23 of them against the containers of `deployment/production`. This takes about one minute.
+- `uv run pytest live_tests --ai-client` runs the 21 journeys of the server process and 3 more, where a real AI model calls the tools. This takes about 70 seconds.
 
 These parts are real in the live tests:
 
@@ -75,14 +76,30 @@ So these parts of production are tested now:
 
 Three errors were put into the code on purpose: a missing `forwarded_allow_ips` in the server, a wrong start command in `Dockerfile`, and a limit of 1 MB in the `Caddyfile`. The journeys against the containers found all three. The journeys against the server process found none of them.
 
+### A real AI model as the AI client
+
+Since 2026-12-25 three journeys run with a real model. In the other journeys the test calls the tools itself. Here Claude Code gets the messages of an app user, and the model decides which tools it calls. So these journeys test the texts that a model reads: the tool names, the tool descriptions, the instructions of the server and the skill.
+
+Claude Code runs there like a chat website: in an empty folder, without its own tools, without the settings and the connectors of the developer, and with the public server as its only MCP server. The test signs in through the browser and gives the access token to Claude Code. The test reads the tool calls from the transcript that Claude Code saves by itself.
+
+The three journeys:
+
+- **Deck:** the model reads the skill first, then the files for the note type and for both languages. It shows the table and builds no deck. After the agreement of the app user it builds the deck with one call and gives the link. The deck has the words and the speech.
+- **Chrome extension:** the model reads the skill, gets the input of the extension with one call and shows a table with these words.
+- **Limit:** no notes are left for the app user today. The model tries one time, gives no link, and says when the limit starts again.
+
+A run uses the Claude account of the developer. It costs about 0.10 US dollars in the prices of the Claude API with the model `sonnet`, and the end of the run shows the amount. These journeys passed in all 8 runs with this model.
+
+These journeys do not show that the Claude apps or ChatGPT work with the server. Those apps give the model other instructions, and ChatGPT has another model.
+
 ### What the live tests found
 
-They found no error in the server. They showed two things:
+They found no error in the server. They showed three things:
+
+- The model `haiku` often skips the review of the table. The skill says: show the table, ask the app user, and build the deck only then. With `haiku` the model built the deck in its first answer in 7 of 13 conversations. With `sonnet` it showed the table first in all 20 conversations. The request was the same: make cards for two words. So `sonnet` is the default model of these journeys. The description of the convert tool does not name the review. In an experiment it got one more sentence: "Call this tool only after the user has seen the vocabulary table and has asked for the deck." With it, `haiku` showed the table first in 12 of 12 conversations. The sentence is not in the code. The project owner decides about it.
 
 - The log of the server in the container breaks every line after 80 characters. So a long message is spread over two lines, and a search with `grep` does not find it. The log output of FastMCP does this when the output is not a terminal. The live tests set `COLUMNS=200` for their server. The production containers do not have this. It is not decided how to change it.
 - A second request with the same sign-in answer of Google fails with `invalid transaction ID`. This is correct, because every answer works one time. A browser that repeats the request after a network error shows this error page, and the app user must start the sign-in again.
-
-One more level is planned and not built: Claude Code as the AI client.
 
 ## Edge TTS
 

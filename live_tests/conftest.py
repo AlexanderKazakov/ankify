@@ -4,11 +4,13 @@ Only Google is replaced, by `stand_in_google.py`. Run them with
 
     uv run pytest live_tests
     uv run pytest live_tests --production-containers
+    uv run pytest live_tests --ai-client
 
 The first command runs the server as a process on this computer. It needs Postgres
 from deployment/development/compose.yaml. The second command runs the same journeys
 against the containers of deployment/production: the image, Caddy with HTTPS and
-Postgres. It needs Docker.
+Postgres. It needs Docker. The third command runs also the journeys where a real AI
+model calls the tools. It needs Claude Code with a sign-in and uses that account.
 
 Both need the Chromium of Playwright (`uv run playwright install --no-shell chromium`).
 `--show-browser` shows the browser window. A failed test leaves its files in
@@ -17,7 +19,7 @@ live_tests/results/.
 
 import os
 import shutil
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -37,6 +39,7 @@ from .accounts import (
     stand_in_google_for,
 )
 from .browser import ACCEPTS_EVERY_CERTIFICATE, ONLY_THIS_COMPUTER, keep_pages
+from .claude_code import MODEL_BY_DEFAULT, ClaudeCode
 from .live_server import PROJECT_DIRECTORY, HiddenValues, LiveServer
 from .mcp_client import SignInThroughBrowser, mcp_client
 from .production_containers import ProductionContainers
@@ -69,6 +72,18 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         help="Run the live tests against the containers of deployment/production: "
         "the image, Caddy with HTTPS and Postgres.",
+    )
+    parser.addoption(
+        "--ai-client",
+        action="store_true",
+        help="Run the journeys with a real AI model too: Claude Code talks with the "
+        "app user and calls the tools. They use the Claude account of this computer.",
+    )
+    parser.addoption(
+        "--ai-client-model",
+        default=MODEL_BY_DEFAULT,
+        help="The model of Claude Code for --ai-client: haiku, sonnet, opus or the "
+        "full name of a model. Default: %(default)s.",
     )
 
 
@@ -333,3 +348,84 @@ def mcp_client_of(
         return mcp_client(live_server, sign_in)
 
     return client
+
+
+# A real AI model as the AI client
+
+_US_DOLLARS_OF_CONVERSATIONS = pytest.StashKey[list[float]]()
+
+
+def pytest_terminal_summary(
+    terminalreporter: pytest.TerminalReporter, config: pytest.Config
+) -> None:
+    """Says at the end of the run how much of the Claude account the run used."""
+    costs = config.stash.get(_US_DOLLARS_OF_CONVERSATIONS, [])
+    if costs:
+        terminalreporter.write_line(
+            f"AI client: {len(costs)} conversations with Claude Code, "
+            f"{sum(costs):.2f} US dollars in the prices of the Claude API"
+        )
+
+
+@pytest.fixture(scope="session")
+def ai_client_model(
+    request: pytest.FixtureRequest, against_production_containers: bool
+) -> str:
+    """The model of Claude Code. A test that asks for it is skipped in a run without
+    --ai-client."""
+    if not request.config.getoption("--ai-client"):
+        pytest.skip("Only with --ai-client")
+    if against_production_containers:
+        # These journeys test what the model does with the tools. The containers
+        # change nothing about that, and Claude Code does not trust their certificate.
+        pytest.skip("The AI client runs only against the server process")
+    if shutil.which("claude") is None:
+        pytest.fail("--ai-client needs Claude Code: the command `claude` is missing")
+    return request.config.getoption("--ai-client-model")
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def claude_code_of(
+    request: pytest.FixtureRequest,
+    ai_client_model: str,
+    live_server: LiveServer,
+    mcp_client_of: Callable[[str], Client],
+    tmp_path: Path,
+) -> AsyncIterator[Callable[[str], Awaitable[ClaudeCode]]]:
+    """Starts a conversation of the account with Claude Code as its AI client.
+
+    The conversation is written to live_tests/results/<test name>/. Claude Code keeps
+    its own transcript of a failed test, and the report names the file.
+    """
+    conversations: list[ClaudeCode] = []
+
+    async def claude_code(account: str) -> ClaudeCode:
+        # The sign-in of the account, through the browser if it has none yet.
+        client = mcp_client_of(account)
+        async with client:
+            access_token = client.transport.auth.context.current_tokens.access_token
+        number = len(conversations) + 1
+        conversation = ClaudeCode(
+            server_url=live_server.url,
+            access_token=access_token,
+            model=ai_client_model,
+            configuration_file=tmp_path / f"mcp-servers-{number}.json",
+            conversation_file=results_directory_of(request)
+            / f"conversation-{number}.md",
+        )
+        conversations.append(conversation)
+        return conversation
+
+    yield claude_code
+    costs = request.config.stash.setdefault(_US_DOLLARS_OF_CONVERSATIONS, [])
+    for conversation in conversations:
+        costs.append(conversation.us_dollars)
+        if has_failed(request):
+            request.node.add_report_section(
+                "teardown",
+                "conversation with Claude Code",
+                f"{conversation.conversation_text()}\n"
+                f"Transcript of Claude Code: {conversation.transcript_file()}",
+            )
+        else:
+            conversation.remove_transcript()
