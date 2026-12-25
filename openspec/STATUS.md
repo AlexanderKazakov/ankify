@@ -16,11 +16,40 @@ An independent review found nine problems. All nine are fixed. Each fix in the p
 
 ## What was not tested
 
-- The sign-in with the real Google service. The tests use a simulated Google.
+- The sign-in with the real Google service. The tests use a simulated Google, and the live tests use a stand-in Google with a real browser.
 - The script and the cloud-init file on a real Hetzner machine. They were tested with a simulated `hcloud` and in an Ubuntu container.
 - The two new GitHub workflows. They run for the first time after a push.
-- The new version of the Chrome extension in a real Chrome. The tests use simulated Chrome functions and the real public server.
+- The Chrome extension in the Google Chrome of an app user. The live tests run it in the Chromium of Playwright. They do not cover the question for the permission, the right-click menu and the saved phrases of Google Translate.
 - The connection with the Claude apps and with ChatGPT.
+
+## Live tests
+
+Since 2026-12-24 the folder `live_tests/` has 19 journeys of an app user. `uv run pytest live_tests` runs them in about 40 seconds. `AGENTS.md` describes the commands and the rule for coding agents.
+
+These parts are real in the live tests:
+
+- The server runs as a process of its own, started by the same code as in production, with Postgres.
+- An MCP client of FastMCP signs in through Chromium and clicks the pages of the sign-in.
+- The Chrome extension runs in that Chromium. It connects, signs in and uploads.
+- Three small decks get speech from Azure.
+
+Only Google is replaced. `live_tests/stand_in_google.py` answers at the same paths as Google. Its sign-in page shows test accounts, and a click signs one in. The production code has no setting and no switch for it.
+
+The journeys cover these points:
+
+- **Sign-in:** an MCP client signs in and lists the three tools. An account that is not on the list is refused, and an account without a confirmed email address too.
+- **End of an access token:** with access tokens of 2 seconds, the MCP client and the extension get new tokens and keep working.
+- **Deck:** the link downloads without sign-in. The file has the notes and one MP3 file per note side.
+- **Limits:** a deck that is too large, a note side that is too long, and the limit of notes per day.
+- **Restart:** a connected MCP client and a deck link work after a restart of the server.
+- **Chrome extension:** the AI client gets each added text once. A disconnect deletes the input on the server. The popup shows that the server refuses an account.
+- **Foreign host and foreign website:** both are refused.
+
+All 19 journeys passed at the first complete run. They found no error in the server.
+
+`uv run python -m live_tests.playground` starts the same server to try it by hand, without a Google account.
+
+Two more levels are planned and not built: the same journeys against the image with Caddy and HTTPS, and Claude Code as the AI client.
 
 ## Edge TTS
 
@@ -55,7 +84,7 @@ This has three results:
 
 ## What comes next
 
-1. Read the changes on the branch `public-server`.
+1. Read the changes on the branch `public-server`. The playground of the live tests shows the server at work.
 2. Decide the way of sign-in. For Google, create the OAuth client and test the sign-in on the developer's computer. `README.md` describes the start of the public server.
 3. Create the Hetzner account, buy the domain and follow `deployment/README.md`.
 4. Move the Azure Speech resource to the paid tier and check the price on the invoice.

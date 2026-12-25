@@ -10,7 +10,7 @@ import asyncpg
 import pytest
 
 # The database of deployment/development/compose.yaml.
-_DEVELOPMENT_SERVER_URL = (
+DEVELOPMENT_SERVER_URL = (
     "postgresql://ankify:ankify-development@127.0.0.1:5439/postgres"
 )
 # Read once at import: some tests remove all ANKIFY__ variables.
@@ -20,7 +20,7 @@ _CONFIGURED_SERVER_URL = os.environ.get("ANKIFY__TEST__POSTGRES_URL")
 @asynccontextmanager
 async def new_test_database() -> AsyncIterator[str]:
     """Gives the URL of a new database. Deletes the database afterwards."""
-    server_url = _CONFIGURED_SERVER_URL or _DEVELOPMENT_SERVER_URL
+    server_url = _CONFIGURED_SERVER_URL or DEVELOPMENT_SERVER_URL
     try:
         server = await asyncpg.connect(server_url, timeout=5)
     except (OSError, TimeoutError, asyncpg.PostgresError) as e:

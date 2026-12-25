@@ -3,6 +3,9 @@
 __pycache__
 /.pytest_cache
 /tmp
+# What the live tests and the playground write
+/live_tests/results
+/live_tests/playground_data
 .coverage
 htmlcov/
 .DS_Store

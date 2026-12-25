@@ -33,7 +33,15 @@ public-server = [
     "uvicorn",
 ]
 # Development tools. The tests need azure-cognitiveservices-speech for speech-to-text.
-dev = ["pytest", "pytest-asyncio", "pytest-mock", "ruff", "azure-cognitiveservices-speech"]
+# The live tests need playwright for a real browser.
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "pytest-mock",
+    "ruff",
+    "azure-cognitiveservices-speech",
+    "playwright",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.6,<0.14.0"]

@@ -157,6 +157,12 @@ uv run python -m ankify.mcp.ankify_public_server
 
 The MCP address is then `http://localhost:8000/mcp`.
 
+To try the public server without a Google account, start it with a stand-in for Google. Its sign-in page shows test accounts, and a click signs one in. This start needs the development tools (`uv sync --locked --all-extras`):
+
+```bash
+uv run python -m live_tests.playground
+```
+
 [deployment/README.md](deployment/README.md) describes how the public server runs on a Hetzner machine.
 
 ## Development
